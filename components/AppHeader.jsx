@@ -10,6 +10,7 @@ const PAGE_LABELS = {
   '/zero-payments': 'Zero Payments',
   '/archive': 'ACH Archive',
   '/hygiene': 'Hygiene Utilization',
+  '/credentials': 'Credentials',
   '/production': 'Provider Production',
   '/retention': 'Patient Retention',
   '/analysis': 'Analysis',

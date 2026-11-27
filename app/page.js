@@ -76,6 +76,19 @@ const ADMIN_SECTION = {
   accent: 'from-slate-500 to-slate-600',
 }
 
+const CREDENTIALS_SECTION = {
+  key: 'credentials',
+  href: '/credentials',
+  title: 'Credentials',
+  description: 'Provider licenses, DEA, malpractice and CPR — and what expires when.',
+  icon: (
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="11" r="2.5"/><path d="M5.5 17c.6-1.8 2-2.8 3.5-2.8s2.9 1 3.5 2.8"/><path d="M15 9h3M15 13h3"/>
+    </svg>
+  ),
+  accent: 'from-amber-500 to-orange-500',
+}
+
 const ACTIVITY_SECTION = {
   key: 'activity',
   href: '/admin/activity-log',
@@ -111,7 +124,7 @@ export default function HomePage() {
     return true
   })
 
-  const allCards = (profile?.role === 'admin' || profile?.role === 'management') ? [...sections, ADMIN_SECTION, ACTIVITY_SECTION] : sections
+  const allCards = (profile?.role === 'admin' || profile?.role === 'management') ? [...sections, CREDENTIALS_SECTION, ADMIN_SECTION, ACTIVITY_SECTION] : sections
 
   return (
     <div className="min-h-screen futuristic-bg relative overflow-hidden flex flex-col">

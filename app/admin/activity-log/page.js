@@ -11,6 +11,7 @@ const MODULE_COLORS = {
   'ACH':           { bg: 'bg-indigo-50',  text: 'text-indigo-700',  border: 'border-indigo-200' },
   'Supply Budget': { bg: 'bg-violet-50',  text: 'text-violet-700',  border: 'border-violet-200' },
   'Zero Payments': { bg: 'bg-emerald-50', text: 'text-emerald-700', border: 'border-emerald-200' },
+  'Cheques':       { bg: 'bg-sky-50',     text: 'text-sky-700',     border: 'border-sky-200' },
   'Admin':         { bg: 'bg-slate-100',  text: 'text-slate-600',   border: 'border-slate-200'  },
 }
 const ACTION_COLORS = {
@@ -56,6 +57,7 @@ export default function ActivityLogPage() {
 
   const MODULE_OPTS = [
     { value: 'ACH', label: 'ACH' },
+    { value: 'Cheques', label: 'Cheques' },
     { value: 'Supply Budget', label: 'Supply Budget' },
     { value: 'Admin', label: 'Admin' },
   ]
@@ -116,13 +118,16 @@ export default function ActivityLogPage() {
                         const mod = MODULE_COLORS[log.module] || MODULE_COLORS['Admin']
                         const act = ACTION_COLORS[log.action] || { bg: 'bg-slate-100', text: 'text-slate-600', border: 'border-slate-200', label: log.action }
                         const meta = log.metadata || {}
-                        const canNavigate = log.module === 'ACH' || log.module === 'Supply Budget' || log.module === 'Zero Payments' || log.module === 'Admin'
+                        const canNavigate = log.module === 'ACH' || log.module === 'Cheques' || log.module === 'Supply Budget' || log.module === 'Zero Payments' || log.module === 'Admin'
 
                         function handleClick() {
                           if (!canNavigate) return
                           if (log.module === 'ACH') {
                             const ids = meta.ids?.length ? meta.ids.join(',') : meta.id
                             router.push(ids ? `/ach?highlight=${ids}` : '/ach')
+                          } else if (log.module === 'Cheques') {
+                            const ids = meta.ids?.length ? meta.ids.join(',') : meta.id
+                            router.push(ids ? `/cheques?highlight=${ids}` : '/cheques')
                           } else if (log.module === 'Zero Payments') {
                             router.push('/zero-payments')
                           } else if (log.module === 'Supply Budget') {

@@ -22,10 +22,13 @@ const MATCH_OPTS = [
 
 export const EMPTY_FILTERS = {
   month: '', year: '', from: '', to: '', match: '', status: '', search: '', amount: '', insurance: '',
-  initials: '', receivedBy: [], belongsTo: [],
+  initials: '', receivedBy: [], belongsTo: [], cheque: '', bank: '',
 }
 
-export default function FilterBar({ filters, onChange, uniqueYears, uniqueInsurers = [], uniqueInitials = [] }) {
+// The Cheques page passes `cheques` to swap in cheque-specific filters
+// (Cheque #, Bank Account, deposit-date labels). ACH passes nothing and is
+// unchanged.
+export default function FilterBar({ filters, onChange, uniqueYears, uniqueInsurers = [], uniqueInitials = [], cheques = null }) {
   function set(key, value) {
     onChange((prev) => ({ ...prev, [key]: value }))
   }
@@ -67,8 +70,23 @@ export default function FilterBar({ filters, onChange, uniqueYears, uniqueInsure
       <div className="flex flex-wrap gap-2.5">
         <G label="Month"><Select value={filters.month} onChange={(v) => set('month', v)} placeholder="All months" options={MONTHS} /></G>
         <G label="Year"><Select value={filters.year} onChange={(v) => set('year', v)} placeholder="All years" options={yearOpts} /></G>
-        <G label="Start Date"><DateIn value={filters.from} onChange={(v) => set('from', v)} /></G>
-        <G label="End Date"><DateIn value={filters.to} onChange={(v) => set('to', v)} /></G>
+        <G label={cheques ? 'Deposit From' : 'Start Date'}><DateIn value={filters.from} onChange={(v) => set('from', v)} /></G>
+        <G label={cheques ? 'Deposit To' : 'End Date'}><DateIn value={filters.to} onChange={(v) => set('to', v)} /></G>
+        {cheques && (
+          <G label="Cheque #">
+            <input
+              type="text"
+              value={filters.cheque || ''}
+              onChange={(e) => set('cheque', e.target.value)}
+              placeholder="e.g. 4512"
+              title="Shows cheques whose number contains what you type"
+              className="px-2.5 py-1.5 w-[130px] text-sm font-mono rounded-xl border bg-white border-slate-200 text-slate-900 placeholder:text-slate-400 placeholder:font-sans outline-none transition-all duration-150 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100/50"
+            />
+          </G>
+        )}
+        {cheques && (
+          <G label="Bank Account"><Select value={filters.bank || ''} onChange={(v) => set('bank', v)} placeholder="All" options={(cheques.banks || []).map((b) => ({ value: b, label: b }))} /></G>
+        )}
         <G label="Match"><Select value={filters.match} onChange={(v) => set('match', v)} placeholder="All" options={MATCH_OPTS} /></G>
         <G label="Insurance"><Select value={filters.insurance} onChange={(v) => set('insurance', v)} placeholder="All" options={insurerOpts} /></G>
         <G label="Status"><Select value={filters.status} onChange={(v) => set('status', v)} placeholder="All statuses" options={statusOpts} /></G>
@@ -96,7 +114,7 @@ export default function FilterBar({ filters, onChange, uniqueYears, uniqueInsure
               type="text"
               value={filters.search}
               onChange={(e) => set('search', e.target.value)}
-              placeholder="Description, initials…"
+              placeholder={cheques ? 'Cheque #, insurance, notes…' : 'Description, initials…'}
               className="pl-8 pr-2.5 py-1.5 min-w-[190px] text-sm rounded-xl border bg-white border-slate-200 text-slate-900 placeholder:text-slate-400 outline-none transition-all duration-150 focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100/50"
             />
           </div>

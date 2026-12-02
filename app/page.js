@@ -1,6 +1,6 @@
 'use client'
 
-import { canSeeZeroPayments } from '@/lib/permissions'
+import { canSeeZeroPayments, canSeeCheques } from '@/lib/permissions'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import TuskLogo from '@/components/TuskLogo'
@@ -35,6 +35,18 @@ const ALL_SECTIONS = [
     accent: 'from-indigo-500 to-violet-500',
   },
   ZERO_SECTION,
+  {
+    key: 'cheques',
+    href: '/cheques',
+    title: 'Insurance Cheques',
+    description: 'Upload insurance cheques and track them by cheque number, match status and posting.',
+    icon: (
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 14h5M15 10h3M6 10h4"/>
+      </svg>
+    ),
+    accent: 'from-sky-500 to-cyan-500',
+  },
   {
     key: 'budgeting',
     href: '/expenditure',
@@ -119,6 +131,7 @@ export default function HomePage() {
     // Its own card only for someone with Zero Payments but not ACH; everyone
     // else reaches it from the ACH page, as before.
     if (s.key === 'zero')      return !alwaysOn && !profile?.can_view_ach && canSeeZeroPayments(profile)
+    if (s.key === 'cheques')   return canSeeCheques(profile)
     if (s.key === 'budgeting') return alwaysOn || profile?.can_view_budgeting
     if (s.key === 'hygiene')   return alwaysOn || profile?.can_view_hygiene
     return true

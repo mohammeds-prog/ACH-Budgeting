@@ -42,7 +42,7 @@ export async function POST(request) {
   }
 
   const VALID_ROLES = ['admin', 'management', 'user', 'viewer']
-  const { email, full_name, password, role, can_view_ach, can_view_budgeting, can_view_hygiene, can_view_zero_payments } = await request.json()
+  const { email, full_name, password, role, can_view_ach, can_view_budgeting, can_view_hygiene, can_view_zero_payments, can_view_cheques } = await request.json()
   if (!email || !password) {
     return NextResponse.json({ error: 'email and password are required' }, { status: 400 })
   }
@@ -75,7 +75,13 @@ export async function POST(request) {
     // Defaults to the ACH switch when the form didn't send one.
     can_view_zero_payments: can_view_zero_payments === undefined ? !!can_view_ach : !!can_view_zero_payments,
   }
+  // Only sent when switched on, so creating a user keeps working before
+  // supabase/insurance_cheques.sql has added the column.
+  if (can_view_cheques) row.can_view_cheques = true
   let { error: profileError } = await supabaseAdmin.from('profiles').upsert(row)
+  if (profileError && /can_view_cheques/.test(profileError.message || '')) {
+    return NextResponse.json({ error: 'The Cheques switch needs supabase/insurance_cheques.sql to be run first.' }, { status: 400 })
+  }
   // Before supabase/zero_payments_access.sql is run the column doesn't exist.
   if (profileError && /can_view_zero_payments/.test(profileError.message || '')) {
     const { can_view_zero_payments: _drop, ...rest } = row
@@ -111,7 +117,7 @@ export async function PUT(request) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
   }
 
-  const VALID_KEYS = ['role', 'can_view_ach', 'can_view_budgeting', 'can_view_hygiene', 'can_view_zero_payments']
+  const VALID_KEYS = ['role', 'can_view_ach', 'can_view_budgeting', 'can_view_hygiene', 'can_view_zero_payments', 'can_view_cheques']
   const safeUpdates = Object.fromEntries(Object.entries(updates).filter(([k]) => VALID_KEYS.includes(k)))
   if (Object.keys(safeUpdates).length === 0) {
     return NextResponse.json({ error: 'No valid fields to update' }, { status: 400 })
@@ -120,6 +126,9 @@ export async function PUT(request) {
   const { error } = await supabaseAdmin.from('profiles').update(safeUpdates).eq('id', userId)
   if (error && /can_view_zero_payments/.test(error.message || '')) {
     return NextResponse.json({ error: 'The Zero Payments switch needs supabase/zero_payments_access.sql to be run first.' }, { status: 400 })
+  }
+  if (error && /can_view_cheques/.test(error.message || '')) {
+    return NextResponse.json({ error: 'The Cheques switch needs supabase/insurance_cheques.sql to be run first.' }, { status: 400 })
   }
   if (error) return NextResponse.json({ error: error.message }, { status: 400 })
 

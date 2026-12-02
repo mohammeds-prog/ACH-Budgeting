@@ -9,6 +9,7 @@ const PAGE_LABELS = {
   '/ach': 'ACH Documents',
   '/zero-payments': 'Zero Payments',
   '/archive': 'ACH Archive',
+  '/cheques': 'Insurance Cheques',
   '/hygiene': 'Hygiene Utilization',
   '/credentials': 'Credentials',
   '/production': 'Provider Production',

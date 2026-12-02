@@ -5,7 +5,10 @@ import { useState, useRef, useEffect } from 'react'
 // A search box shows at the top of long lists (over 10 options), or with
 // `searchable`. Every word typed must appear in the label, in any order, so
 // "krupa patel" finds "Patel, Krupa".
-export default function Select({ value, onChange, options, placeholder = 'Select…', wide, full, searchable }) {
+//
+// size: 'md' (default, as in the filter bars), 'lg' (h-10, form fields) or
+// 'sm' (h-8, compact rows).
+export default function Select({ value, onChange, options, placeholder = 'Select…', wide, full, searchable, size = 'md' }) {
   const [open, setOpen]   = useState(false)
   const [query, setQuery] = useState('')
   const searchRef         = useRef(null)
@@ -59,7 +62,7 @@ export default function Select({ value, onChange, options, placeholder = 'Select
         ref={btnRef}
         type="button"
         onClick={handleOpen}
-        className={`flex items-center gap-2 px-2.5 py-1.5 text-sm rounded-xl border transition-all duration-150 outline-none bg-white text-left text-slate-900
+        className={`flex items-center gap-2 rounded-xl border ${size === 'lg' ? 'h-10 px-3 text-sm' : size === 'sm' ? 'h-8 px-2 text-xs' : 'px-2.5 py-1.5 text-sm'} transition-all duration-150 outline-none bg-white text-left text-slate-900
           ${open ? 'border-indigo-400 ring-2 ring-indigo-100/50' : 'border-slate-200 hover:border-slate-300'}
           ${full ? 'w-full' : wide ? 'min-w-[200px]' : 'min-w-[130px]'}`}
       >
@@ -78,7 +81,10 @@ export default function Select({ value, onChange, options, placeholder = 'Select
           className="z-[9999] bg-white border border-slate-200 rounded-xl overflow-hidden"
           style={{
             position: 'fixed',
-            top: rect.bottom + 6,
+            // Open upward when there's no room below (e.g. near a window's foot).
+            ...(window.innerHeight - rect.bottom < 240 && rect.top > 240
+              ? { bottom: window.innerHeight - rect.top + 6 }
+              : { top: rect.bottom + 6 }),
             left: rect.left,
             minWidth: rect.width,
             boxShadow: '0 8px 24px rgba(148,163,184,0.25)',

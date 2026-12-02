@@ -6,7 +6,8 @@ import { useProfile } from '@/lib/profileContext'
 import { deriveInitials } from '@/lib/initials'
 import DateInput from './DateInput'
 import InsuranceInput from './InsuranceInput'
-import { uploadAttachment } from '@/lib/storage'
+import Select from './Select'
+import { uploadAttachment, getAttachments, getAttachmentSignedUrl, deleteAttachment } from '@/lib/storage'
 
 // Same rules as the row's attachments panel.
 const MAX_MB = 10
@@ -17,7 +18,7 @@ function checkFile(f) {
   if (f.size > MAX_MB * 1024 * 1024) return `"${f.name}" is over ${MAX_MB} MB.`
   return ''
 }
-const kb = (n) => (n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
+const kb = (n) => (!n ? '' : n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`)
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Add / edit one insurance cheque.
@@ -86,26 +87,62 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState('')
   const [added, setAdded] = useState([])          // cheque #s saved in this sitting
-  const [files, setFiles] = useState([])          // picked for a new cheque; uploaded after it saves
+  const [files, setFiles] = useState([])          // picked here; uploaded on save
+  const [savedFiles, setSavedFiles] = useState([]) // already on an existing cheque
   const [fileErr, setFileErr] = useState('')
   const [dragging, setDragging] = useState(false)
   const numRef = useRef(null)
   const fileRef = useRef(null)
 
-  // Side-by-side view: the attached file opens on the left so the details can
-  // be read off it while typing. It is shown straight from this computer
-  // (a temporary local link) — nothing is uploaded until Save.
-  const [viewIdx, setViewIdx] = useState(0)
-  const viewing = files[Math.min(viewIdx, files.length - 1)] || null
-  const [viewUrl, setViewUrl] = useState('')
+  // Side-by-side view: a file opens on the left so the details can be read
+  // off it while typing. A newly picked file is shown straight from this
+  // computer; one already on the cheque through a short-lived signed link.
   useEffect(() => {
-    if (!viewing) { setViewUrl(''); return }
-    const url = URL.createObjectURL(viewing)
-    setViewUrl(url)
-    return () => URL.revokeObjectURL(url)
-  }, [viewing])
-  const viewIsPdf = !!viewing && (viewing.type === 'application/pdf' || /.pdf$/i.test(viewing.name))
+    if (!isEdit) return
+    getAttachments(entry.id, 'cheque').then(setSavedFiles).catch(() => {})
+  }, [isEdit, entry?.id])
+  const docs = [
+    ...savedFiles.map((a) => ({ key: 's' + a.id, id: a.id, name: a.file_name, size: a.file_size, path: a.file_path, mime: a.mime_type, saved: true })),
+    ...files.map((f) => ({ key: 'n' + f.name + f.size, name: f.name, size: f.size, file: f, mime: f.type })),
+  ]
+  const [viewKey, setViewKey] = useState(null)
+  const viewing = docs.find((d) => d.key === viewKey) || docs[0] || null
+  const [viewUrl, setViewUrl] = useState('')
+  const [viewErr, setViewErr] = useState('')
+  useEffect(() => {
+    setViewUrl(''); setViewErr('')
+    if (!viewing) return
+    if (viewing.file) {
+      const url = URL.createObjectURL(viewing.file)
+      setViewUrl(url)
+      return () => URL.revokeObjectURL(url)
+    }
+    let live = true
+    getAttachmentSignedUrl(viewing.path)
+      .then((u) => { if (live) setViewUrl(u) })
+      .catch(() => { if (live) setViewErr("Couldn't open this file.") })
+    return () => { live = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewing?.key])
+  const viewIsPdf = !!viewing && (viewing.mime === 'application/pdf' || /\.pdf$/i.test(viewing.name))
   const split = !!viewing
+
+  const [removing, setRemoving] = useState(null)
+  async function removeSaved(d) {
+    if (!confirm(`Delete "${d.name}" from this cheque? This can't be undone.`)) return
+    setRemoving(d.key); setFileErr('')
+    try {
+      await deleteAttachment(d.id, d.path, 'cheque')
+      setSavedFiles((cur) => cur.filter((a) => a.id !== d.id))
+      onFilesUploaded?.(entry.id, -1)
+    } catch (err) {
+      setFileErr(/permission|row-level|42501/i.test(err?.message || '')
+        ? "You don't have permission to delete files."
+        : `Couldn't delete "${d.name}". Check your connection.`)
+    } finally {
+      setRemoving(null)
+    }
+  }
 
   function addFiles(list) {
     const picked = Array.from(list || [])
@@ -114,7 +151,7 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
     const ok = picked.filter((f) => !checkFile(f))
     setFiles((cur) => {
       const fresh = ok.filter((f) => !cur.some((c) => c.name === f.name && c.size === f.size))
-      if (fresh.length) setViewIdx(cur.length)   // show the file just added
+      if (fresh.length) setViewKey('n' + fresh[0].name + fresh[0].size)   // show the file just added
       return [...cur, ...fresh]
     })
   }
@@ -205,6 +242,25 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
       ...rollup,
     }
     setSaving(true); setFailure('')
+    // Editing: the cheque already exists, so new files go up first — the page
+    // closes this window as soon as the save lands.
+    if (isEdit && files.length) {
+      const left = [...files]
+      try {
+        while (left.length) {
+          const up = await uploadAttachment(entry.id, left[0], profile?.email, 'cheque')
+          left.shift()
+          setSavedFiles((cur) => [...cur, up])
+          onFilesUploaded?.(entry.id, 1)
+        }
+        setFiles([])
+      } catch (err) {
+        setFiles(left)
+        setFailure(`A file didn't upload (${err?.message || 'connection'}), so nothing was saved yet. Try again.`)
+        setSaving(false)
+        return
+      }
+    }
     try {
       const saved = await onSave(payload)
       if (isEdit) return                                  // the page closes it
@@ -275,15 +331,20 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
         {split && (
           <div className="hidden lg:flex w-[56%] shrink-0 flex-col border-r border-slate-200 bg-slate-100">
             <div className="flex items-center gap-1 px-3 py-2 border-b border-slate-200 bg-white/70 overflow-x-auto">
-              {files.map((f, i) => (
-                <button key={`${f.name}-${f.size}`} type="button" onClick={() => setViewIdx(i)} title={f.name}
-                  className={`max-w-[220px] truncate px-2.5 py-1 text-xs rounded-lg transition-colors ${f === viewing ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-200'}`}>
-                  {f.name}
+              {docs.map((d) => (
+                <button key={d.key} type="button" onClick={() => setViewKey(d.key)} title={d.name}
+                  className={`max-w-[220px] truncate px-2.5 py-1 text-xs rounded-lg transition-colors ${d.key === viewing.key ? 'bg-indigo-600 text-white' : 'text-slate-600 hover:bg-slate-200'}`}>
+                  {d.name}
                 </button>
               ))}
-              <a href={viewUrl} target="_blank" rel="noopener noreferrer"
-                className="ml-auto shrink-0 px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-indigo-700">Open in new tab ↗</a>
+              {viewUrl && <a href={viewUrl} target="_blank" rel="noopener noreferrer"
+                className="ml-auto shrink-0 px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-indigo-700">Open in new tab ↗</a>}
             </div>
+            {!viewUrl && (
+              <div className="flex flex-1 items-center justify-center text-xs text-slate-500">
+                {viewErr || <span className="h-5 w-5 rounded-full border-2 border-indigo-200 border-t-indigo-500 animate-spin" />}
+              </div>
+            )}
             {viewUrl && (viewIsPdf
               ? <iframe key={viewUrl} src={`${viewUrl}#view=FitH`} title={viewing.name} className="flex-1 w-full bg-white" />
               : <div className="flex-1 overflow-auto p-4"><img src={viewUrl} alt={viewing.name} className="mx-auto max-w-full rounded-lg shadow" /></div>)}
@@ -299,8 +360,8 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
             </div>
           )}
 
-          {/* The scan — new cheques only; existing ones use the 📎 on their row */}
-          {!isEdit && (
+          {/* The cheque file — on both add and edit */}
+          {(
             <section className="space-y-2">
               <SectionTitle>Cheque file</SectionTitle>
               <div
@@ -321,19 +382,29 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
                   onChange={(e) => { addFiles(e.target.files); e.target.value = '' }} />
               </div>
               {fileErr && <p className="text-[11px] font-medium text-red-600">{fileErr}</p>}
-              {files.length > 0 && (
+              {docs.length > 0 && (
                 <ul className="space-y-1">
-                  {files.map((f, i) => (
-                    <li key={`${f.name}-${f.size}`} className="flex items-center gap-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-1.5 text-xs">
+                  {docs.map((f) => (
+                    <li key={f.key} className="flex items-center gap-2 rounded-lg bg-slate-50 border border-slate-200 px-3 py-1.5 text-xs">
                       <span className="rounded bg-red-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-red-600">{(f.name.split('.').pop() || '').slice(0, 4)}</span>
-                      <button type="button" onClick={() => setViewIdx(i)} title={`Show ${f.name}`}
-                        className={`min-w-0 flex-1 truncate text-left hover:text-indigo-700 ${f === viewing ? 'font-medium text-indigo-700' : 'text-slate-700'}`}>{f.name}</button>
-                      {f === viewing && <span className="hidden lg:inline shrink-0 text-[10px] font-medium text-indigo-500">showing</span>}
+                      <button type="button" onClick={() => setViewKey(f.key)} title={`Show ${f.name}`}
+                        className={`min-w-0 flex-1 truncate text-left hover:text-indigo-700 ${f.key === viewing?.key ? 'font-medium text-indigo-700' : 'text-slate-700'}`}>{f.name}</button>
+                      {f.key === viewing?.key && <span className="hidden lg:inline shrink-0 text-[10px] font-medium text-indigo-500">showing</span>}
                       <span className="shrink-0 text-slate-400 tabular-nums">{kb(f.size)}</span>
-                      <button type="button" onClick={() => setFiles((cur) => cur.filter((_, j) => j !== i))} aria-label={`Remove ${f.name}`}
-                        className="p-0.5 text-slate-400 hover:text-red-500">
-                        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12"/></svg>
-                      </button>
+                      {f.saved
+                        ? <>
+                            <span className="shrink-0 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700" title="Already saved on this cheque">Saved</span>
+                            <button type="button" onClick={() => removeSaved(f)} disabled={removing === f.key || saving} aria-label={`Delete ${f.name}`} title="Delete this file"
+                              className="p-0.5 text-slate-400 hover:text-red-500 disabled:opacity-40">
+                              {removing === f.key
+                                ? <span className="block h-3.5 w-3.5 rounded-full border-2 border-slate-200 border-t-red-500 animate-spin" />
+                                : <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"/></svg>}
+                            </button>
+                          </>
+                        : <button type="button" onClick={() => setFiles((cur) => cur.filter((x) => x !== f.file))} aria-label={`Remove ${f.name}`}
+                            className="p-0.5 text-slate-400 hover:text-red-500">
+                            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12"/></svg>
+                          </button>}
                     </li>
                   ))}
                 </ul>
@@ -406,15 +477,14 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
                   {splitRows.map((r, i) => (
                     <div key={i} className="rounded-lg border border-slate-200 bg-white p-2 space-y-2">
                     <div className="flex items-center gap-2">
-                      <select value={r.location} onChange={(e) => setSplit(i, 'location', e.target.value)}
-                        className={`${inp} py-1.5 flex-1`}>
-                        <option value="">Office…</option>
-                        {LOCATIONS.map((l) => <option key={l} value={l}>{shortLocation(l)}</option>)}
-                      </select>
+                      <div className="flex-1 min-w-0">
+                        <Select full size="lg" value={r.location} onChange={(v) => setSplit(i, 'location', v)} placeholder="Office…"
+                          options={LOCATIONS.map((l) => ({ value: l, label: shortLocation(l) }))} />
+                      </div>
                       <div className="relative w-32 shrink-0">
                         <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-xs text-slate-400">$</span>
                         <input type="number" step="0.01" value={r.amount} onChange={(e) => setSplit(i, 'amount', e.target.value)}
-                          onWheel={(e) => e.target.blur()} placeholder="0.00" className={`${inp} py-1.5 pl-6 tabular-nums`} />
+                          onWheel={(e) => e.target.blur()} placeholder="0.00" className={`${box} pl-6 tabular-nums`} />
                       </div>
                       <button type="button" disabled={splitRows.length <= 2}
                         onClick={() => setSplitRows((rows) => rows.filter((_, j) => j !== i))}
@@ -424,15 +494,10 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
                     </div>
                     {/* This office's own reconciliation */}
                     <div className="grid grid-cols-[1fr_1.3fr_4.5rem_2fr] gap-1.5 pr-6">
-                      <select value={r.match || ''} onChange={(e) => setSplit(i, 'match', e.target.value)} title="Match for this office"
-                        className={`${inp} h-8 py-0 px-2 text-xs`}>
-                        <option value="">Match…</option>
-                        {MATCH.map((m) => <option key={m.v} value={m.v}>{m.v}</option>)}
-                      </select>
-                      <select value={r.status || 'Not Posted'} onChange={(e) => setSplit(i, 'status', e.target.value)} title="Status for this office"
-                        className={`${inp} h-8 py-0 px-2 text-xs`}>
-                        {ACH_STATUSES.map((st) => <option key={st} value={st}>{st}</option>)}
-                      </select>
+                      <Select full size="sm" value={r.match || ''} onChange={(v) => setSplit(i, 'match', v)} placeholder="Match…"
+                        options={MATCH.map((m) => ({ value: m.v, label: m.v }))} />
+                      <Select full size="sm" value={r.status || 'Not Posted'} onChange={(v) => setSplit(i, 'status', v || 'Not Posted')} placeholder=""
+                        options={ACH_STATUSES.map((st) => ({ value: st, label: st }))} />
                       <input value={r.initials || ''} onChange={(e) => setSplit(i, 'initials', e.target.value.toUpperCase())} maxLength={10}
                         placeholder="Init." title="Initials for this office" className={`${inp} h-8 py-0 px-2 text-xs uppercase text-center`} />
                       <input value={r.notes || ''} onChange={(e) => setSplit(i, 'notes', e.target.value)} maxLength={2000}

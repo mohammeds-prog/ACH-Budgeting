@@ -449,6 +449,11 @@ export default function ChequesPage() {
     })
   }
 
+  // The paperclip opens the same cheque window (PDF beside the form) for
+  // anyone who can edit; view-only users get the read-only files panel.
+  const canEditCheques = can(profile, 'cheque_edit_full') || can(profile, 'cheque_edit_match')
+  const openFiles = (entry) => (canEditCheques ? setModalEntry(entry) : setAttachmentsEntry(entry))
+
   async function handleModalSave(formData) {
     try {
       const previous = entries.find((e) => e.id === formData.id)
@@ -843,7 +848,7 @@ export default function ChequesPage() {
                 onOpenModal={setModalEntry}
                 profile={profile}
                 attachmentCounts={attachmentCounts}
-                onOpenAttachments={setAttachmentsEntry}
+                onOpenAttachments={openFiles}
                 onOpenActivity={setActivityEntry}
               />
               <Pager page={page} totalPages={totalPages} pageSize={PAGE_SIZE} total={filtered.length} onChange={goToPage} />
@@ -886,7 +891,7 @@ export default function ChequesPage() {
                   onOpenModal={setModalEntry}
                   profile={profile}
                   attachmentCounts={attachmentCounts}
-                  onOpenAttachments={setAttachmentsEntry}
+                  onOpenAttachments={openFiles}
                   onOpenActivity={setActivityEntry}
                 />
               )}
@@ -903,10 +908,11 @@ export default function ChequesPage() {
           insurers={allInsurers}
           banks={uniqueBanks}
           defaultLocation={selectedLocation !== ALL && selectedLocation !== CUSTOM ? selectedLocation : ''}
-          onFilesUploaded={(id, n) => n && setAttachmentCounts((prev) => ({ ...prev, [id]: (prev[id] || 0) + n }))}
+          onFilesUploaded={(id, n) => n && setAttachmentCounts((prev) => ({ ...prev, [id]: Math.max(0, (prev[id] || 0) + n) }))}
         />
       )}
-      {modalEntry && <ChequeModal insurers={allInsurers} banks={uniqueBanks} entry={modalEntry} onSave={handleModalSave} onClose={() => setModalEntry(null)} />}
+      {modalEntry && <ChequeModal insurers={allInsurers} banks={uniqueBanks} entry={modalEntry} onSave={handleModalSave} onClose={() => setModalEntry(null)}
+        onFilesUploaded={(id, n) => n && setAttachmentCounts((prev) => ({ ...prev, [id]: Math.max(0, (prev[id] || 0) + n) }))} />}
       {activityEntry && (
         <ActivityPanel
           entryId={activityEntry.id}

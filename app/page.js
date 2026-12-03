@@ -141,22 +141,39 @@ export default function HomePage() {
 
   return (
     <div className="min-h-screen futuristic-bg relative overflow-hidden flex flex-col">
-      <div className="relative z-10 flex justify-end items-center gap-2 px-6 pt-4 flex-wrap">
-        {profile && (
-          <span className="text-xs text-slate-500 mr-2">
-            {profile.full_name || profile.email}
-            {profile.role === 'admin' && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-600 border border-indigo-200 text-[10px] font-semibold uppercase tracking-wider">Admin</span>}
-          </span>
-        )}
-        <button onClick={handleSignOut} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium text-slate-500 hover:text-red-500 hover:bg-red-50 transition-all">
-          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0 0 13.5 3h-6a2.25 2.25 0 0 0-2.25 2.25v13.5A2.25 2.25 0 0 0 7.5 21h6a2.25 2.25 0 0 0 2.25-2.25V15M12 9l-3 3m0 0 3 3m-3-3h12.75"/></svg>
-          Sign out
-        </button>
+      <div className="relative z-10 flex justify-end px-6 pt-4">
+        {/* Signed-in user: initials, name and role, with Sign out, in one frosted pill. */}
+        <div className="flex items-center gap-1 rounded-full bg-white/70 py-1 pl-1 pr-1 shadow-sm shadow-indigo-200/60 ring-1 ring-white/80">
+          {profile && (() => {
+            const name = profile.full_name || profile.email || ''
+            const initials = (profile.full_name
+              ? profile.full_name.trim().split(/\s+/).slice(0, 2).map((w) => w[0]).join('')
+              : name.slice(0, 2)).toUpperCase()
+            const role = { admin: 'Admin', management: 'Management', user: 'User', viewer: 'Viewer' }[profile.role] || ''
+            return (
+              <div className="flex items-center gap-2.5 pr-3">
+                <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-indigo-500 to-violet-600 text-[11px] font-bold tracking-wide text-white shadow-md shadow-indigo-500/30 ring-2 ring-white">
+                  {initials}
+                </span>
+                <span className="flex flex-col leading-tight">
+                  <span className="max-w-[180px] truncate text-[13px] font-semibold text-slate-800" title={name}>{name}</span>
+                  {role && <span className="text-[10px] font-semibold uppercase tracking-wider text-indigo-500">{role}</span>}
+                </span>
+              </div>
+            )
+          })()}
+          <span className="h-6 w-px bg-slate-200" aria-hidden="true" />
+          <button onClick={handleSignOut} title="Sign out"
+            className="flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium text-slate-500 transition-colors hover:bg-red-50 hover:text-red-600">
+            <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 9V5.25A2.25 2.25 0 0 0 13.5 3h-6a2.25 2.25 0 0 0-2.25 2.25v13.5A2.25 2.25 0 0 0 7.5 21h6a2.25 2.25 0 0 0 2.25-2.25V15M12 9l-3 3m0 0 3 3m-3-3h12.75"/></svg>
+            Sign out
+          </button>
+        </div>
       </div>
 
-      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 py-16">
-        <div className="w-full max-w-2xl">
-          <div className="text-center mb-14">
+      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-6 py-10">
+        <div className="w-full max-w-[1380px]">
+          <div className="text-center mb-10">
             <div className="flex justify-center mb-1">
               <TuskLogo size="xl" />
             </div>
@@ -193,7 +210,7 @@ export default function HomePage() {
               <p className="text-slate-400 text-xs mt-1">Contact your administrator to get access.</p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
               {allCards.map((s) => (
                 <Link
                   key={s.href}

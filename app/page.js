@@ -210,30 +210,45 @@ export default function HomePage() {
               <p className="text-slate-400 text-xs mt-1">Contact your administrator to get access.</p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
-              {allCards.map((s) => (
-                <Link
-                  key={s.href}
-                  href={s.href}
-                  className="group lift-card glass-card rounded-2xl p-6 hover:bg-white/90"
-                >
-                  <div className={`w-11 h-11 rounded-xl bg-gradient-to-br ${s.accent} flex items-center justify-center text-white mb-5 shadow-lg group-hover:scale-105 transition-transform duration-300`}>
-                    {s.icon}
-                  </div>
-                  <h2 className="text-lg font-semibold text-slate-900 mb-2">{s.title}</h2>
-                  <p className="text-sm text-slate-500 leading-relaxed mb-5">{s.description}</p>
-                  <div className="flex items-center gap-1.5 text-sm font-medium text-slate-400 group-hover:text-indigo-600 transition-colors duration-200">
-                    <span>Open</span>
-                    <svg className="w-4 h-4 group-hover:translate-x-0.5 transition-transform duration-200" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3"/>
-                    </svg>
-                  </div>
-                </Link>
-              ))}
-            </div>
+            <CardGrid cards={allCards} />
           )}
         </div>
       </main>
     </div>
   )
 }
+
+// Same-size cards in aligned columns. The grid is only as wide as the cards
+// need (up to 4 across on wide screens, 3 on laptops, 2 on tablets) and sits
+// in the middle — so 2 cards centre under the title, and 7 make a row of 4
+// with 3 lined up beneath it.
+function CardGrid({ cards }) {
+  const cols = (max) => `repeat(${Math.min(cards.length, max)}, minmax(0, 320px))`
+  return (
+    <div
+      style={{ '--g2': cols(2), '--g3': cols(3), '--g4': cols(4) }}
+      className="grid grid-cols-1 justify-center gap-4 sm:[grid-template-columns:var(--g2)] lg:[grid-template-columns:var(--g3)] xl:[grid-template-columns:var(--g4)]"
+    >
+      {cards.map((s) => (
+        <Link
+          key={s.href}
+          href={s.href}
+          className="group lift-card glass-card rounded-2xl p-6 hover:bg-white/90"
+        >
+          <div className={`w-11 h-11 rounded-xl bg-gradient-to-br ${s.accent} flex items-center justify-center text-white mb-5 shadow-lg group-hover:scale-105 transition-transform duration-300`}>
+            {s.icon}
+          </div>
+          <h2 className="text-lg font-semibold text-slate-900 mb-2">{s.title}</h2>
+          <p className="text-sm text-slate-500 leading-relaxed mb-5">{s.description}</p>
+          <div className="flex items-center gap-1.5 text-sm font-medium text-slate-400 group-hover:text-indigo-600 transition-colors duration-200">
+            <span>Open</span>
+            <svg className="w-4 h-4 group-hover:translate-x-0.5 transition-transform duration-200" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3"/>
+            </svg>
+          </div>
+        </Link>
+      ))}
+    </div>
+  )
+}
+

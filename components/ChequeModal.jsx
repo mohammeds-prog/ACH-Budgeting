@@ -7,6 +7,8 @@ import { deriveInitials } from '@/lib/initials'
 import DateInput from './DateInput'
 import InsuranceInput from './InsuranceInput'
 import Select from './Select'
+import { supabase } from '@/lib/supabase'
+import { chequePageImages } from '@/lib/chequePages'
 import { uploadAttachment, getAttachments, getAttachmentSignedUrl, deleteAttachment } from '@/lib/storage'
 
 // Same rules as the row's attachments panel.
@@ -56,6 +58,29 @@ const STATUS_TONE = {
   'Not Posted':  'bg-slate-100 border-slate-300 text-slate-700',
   'In Progress': 'bg-amber-50 border-amber-300 text-amber-700',
   'Posted':      'bg-indigo-50 border-indigo-300 text-indigo-700',
+}
+
+// ── Fill with AI helpers ──────────────────────────────────────────────────────
+const AI_LABELS = { chequeNumber: 'Cheque #', amount: 'Amount', chequeDate: 'Cheque date', insuranceName: 'Insurance', fromLocation: 'Received by', location: 'Belongs to' }
+const usDate = (iso) => { const [y, m, d] = String(iso).split('-'); return `${m}/${d}/${y}` }
+
+// Prefer the insurer's name as the list already spells it, so filters and
+// totals don't split one insurer into two.
+function matchInsurer(name, list) {
+  const n = name.trim().toLowerCase().replace(/^the\s+/, '')
+  const exact = list.find((x) => x.toLowerCase().replace(/^the\s+/, '') === n)
+  if (exact) return exact
+  const near = list.find((x) => { const l = x.toLowerCase(); return n.length > 3 && l.length > 3 && (l.includes(n) || n.includes(l)) })
+  return near || name.trim()
+}
+
+// The office the cheque was made out to, from the payee's name and address.
+function matchOffice(text) {
+  const t = text.toLowerCase()
+  if (!t.trim()) return ''
+  if (t.includes('alora')) return LOCATIONS.find((l) => /alora/i.test(l)) || ''
+  if (t.includes('dentique')) return LOCATIONS.find((l) => /dentique/i.test(l)) || ''
+  return LOCATIONS.find((l) => t.includes(shortLocation(l).toLowerCase())) || ''
 }
 
 export default function ChequeModal({ entry, onSave, onClose, insurers = [], banks = [], defaultLocation = '', onFilesUploaded }) {
@@ -127,6 +152,119 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
   const viewIsPdf = !!viewing && (viewing.mime === 'application/pdf' || /\.pdf$/i.test(viewing.name))
   const split = !!viewing
 
+  // ── Fill with AI ────────────────────────────────────────────────────────
+  // Reads the file on the left (page images made in the browser, sent to
+  // /api/cheques/read) and fills the empty fields. Anything already typed is
+  // left alone. Each value flies from the document to its field.
+  const [ai, setAi] = useState({ phase: 'idle' })   // idle | reading | landing | done | error
+  const [aiFilled, setAiFilled] = useState(() => new Set())
+  const [aiGlow, setAiGlow] = useState(() => new Set())
+  const formRef = useRef(null)
+  const previewRef = useRef(null)
+  const aiBtnRef = useRef(null)
+  const aiBusy = ai.phase === 'reading' || ai.phase === 'landing'
+  const [aiHint, setAiHint] = useState(false)       // "attach the PDF first" popup
+  useEffect(() => {
+    if (!aiHint) return
+    const t = setTimeout(() => setAiHint(false), 5000)
+    return () => clearTimeout(t)
+  }, [aiHint])
+  useEffect(() => { if (files.length || savedFiles.length) setAiHint(false) }, [files.length, savedFiles.length])
+
+  function landValue(key, value) {
+    setForm((f) => (String(f[key] ?? '').trim() ? f : { ...f, [key]: value }))
+    setErrors((e) => (e[key] ? { ...e, [key]: '' } : e))
+    setAiFilled((cur) => new Set(cur).add(key))
+    setAiGlow((cur) => new Set(cur).add(key))
+    setTimeout(() => setAiGlow((cur) => { const n = new Set(cur); n.delete(key); return n }), 1500)
+  }
+
+  // A small chip carrying the value, from the document to the field.
+  function fly(label, from, to, delay) {
+    return new Promise((resolve) => {
+      setTimeout(() => {
+        const chip = document.createElement('div')
+        chip.textContent = label
+        chip.className = 'pointer-events-none fixed z-[80] whitespace-nowrap rounded-lg bg-gradient-to-r from-violet-600 to-indigo-600 px-2.5 py-1 text-xs font-semibold text-white shadow-lg shadow-violet-400/50 ring-2 ring-white/70'
+        const sx = from.left + from.width * (0.25 + Math.random() * 0.5)
+        const sy = from.top + from.height * (0.3 + Math.random() * 0.4)
+        const tx = to.left + 12, ty = to.top + to.height / 2 - 12
+        chip.style.left = sx + 'px'; chip.style.top = sy + 'px'
+        document.body.appendChild(chip)
+        const dx = tx - sx, dy = ty - sy
+        const anim = chip.animate([
+          { transform: 'translate(0,0) scale(.4)', opacity: 0 },
+          { transform: `translate(${dx * 0.08}px, ${dy * 0.08 - 18}px) scale(1.08)`, opacity: 1, offset: 0.18 },
+          { transform: `translate(${dx * 0.55}px, ${dy * 0.55 - Math.min(90, Math.abs(dx) * 0.18)}px) scale(1)`, opacity: 1, offset: 0.6 },
+          { transform: `translate(${dx}px, ${dy}px) scale(.85)`, opacity: 0.2 },
+        ], { duration: 760, easing: 'cubic-bezier(.3,.6,.25,1)', fill: 'forwards' })
+        anim.onfinish = () => { chip.remove(); resolve() }
+        anim.oncancel = () => { chip.remove(); resolve() }
+      }, delay)
+    })
+  }
+
+  async function fillWithAI() {
+    if (aiBusy) return
+    if (!viewing) { setAiHint(true); return }
+    setAi({ phase: 'reading' })
+    try {
+      let blob = viewing.file
+      if (!blob) {
+        if (!viewUrl) throw Object.assign(new Error('The file is still opening. Try again in a moment.'), { friendly: true })
+        const r = await fetch(viewUrl)
+        if (!r.ok) throw Object.assign(new Error("Couldn't open this file to read it."), { friendly: true })
+        blob = await r.blob()
+      }
+      const images = await chequePageImages(blob, { name: viewing.name, type: viewing.mime })
+      if (!images.length) throw Object.assign(new Error('This file looks blank, so there was nothing to read.'), { friendly: true })
+
+      const { data: { session } } = await supabase.auth.getSession()
+      const res = await fetch('/api/cheques/read', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session?.access_token || ''}` },
+        body: JSON.stringify({ images }),
+      })
+      const json = await res.json().catch(() => ({}))
+      if (!res.ok) throw Object.assign(new Error(json.error || "The AI couldn't read this one. Fill it in by hand, or try again."), { friendly: true, limit: json.code === 'limit' })
+      const f = json.fields || {}
+
+      const office = matchOffice(`${f.payeeName || ''} ${f.payeeAddress || ''}`)
+      const found = {
+        chequeNumber: f.chequeNumber ? [f.chequeNumber, '#' + f.chequeNumber] : null,
+        amount: f.amount != null ? [String(f.amount), money(toCents(f.amount))] : null,
+        chequeDate: f.chequeDate ? [f.chequeDate, usDate(f.chequeDate)] : null,
+        insuranceName: f.insuranceName ? [matchInsurer(f.insuranceName, insurers), matchInsurer(f.insuranceName, insurers)] : null,
+        fromLocation: office ? [office, shortLocation(office)] : null,
+        location: office && !isSplit ? [office, shortLocation(office)] : null,
+      }
+      const isEmpty = (k) => !String(form[k] ?? '').trim()
+      const toFill = Object.entries(found).filter(([k, v]) => v && isEmpty(k))
+      const kept = Object.entries(found).filter(([k, v]) => v && !isEmpty(k) && String(form[k]) !== String(v[0])).map(([k]) => AI_LABELS[k])
+      const missing = ['chequeNumber', 'amount', 'chequeDate', 'insuranceName'].filter((k) => !found[k]).map((k) => AI_LABELS[k])
+
+      if (f.found === false && !toFill.length) {
+        setAi({ phase: 'error', msg: "No paper cheque was found in this file (it may be an electronic payment). Fill it in by hand." })
+        return
+      }
+
+      setAi({ phase: 'landing' })
+      const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      const srcEl = previewRef.current?.offsetParent ? previewRef.current : aiBtnRef.current
+      const from = srcEl?.getBoundingClientRect()
+      await Promise.all(toFill.map(([k, [value, label]], i) => {
+        const target = formRef.current?.querySelector(`[data-ai="${k}"]`)
+        const to = target?.getBoundingClientRect()
+        const visible = to && to.bottom > 0 && to.top < window.innerHeight && to.height > 0
+        if (reduce || !from || !visible) { landValue(k, value); return Promise.resolve() }
+        return fly(label, from, to, i * 130).then(() => landValue(k, value))
+      }))
+      setAi({ phase: 'done', count: toFill.length, kept, missing })
+    } catch (err) {
+      setAi({ phase: 'error', limit: !!err?.limit, msg: err?.friendly ? err.message : "Couldn't read this file. Fill it in by hand, or try again." })
+    }
+  }
+
   const [removing, setRemoving] = useState(null)
   async function removeSaved(d) {
     if (!confirm(`Delete "${d.name}" from this cheque? This can't be undone.`)) return
@@ -175,6 +313,7 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
   }, [saving, onClose])
 
   function set(k, v) {
+    if (aiFilled.has(k)) setAiFilled((cur) => { const n = new Set(cur); n.delete(k); return n })
     setForm((f) => ({ ...f, [k]: v }))
     setErrors((e) => (e[k] || (k === 'amount' && e.splits) ? { ...e, [k]: '', splits: k === 'amount' ? '' : e.splits } : e))
     setFailure('')
@@ -285,6 +424,7 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
 
       if (another) {
         setFiles([]); setFileErr('')
+        setAi({ phase: 'idle' }); setAiFilled(new Set()); setAiGlow(new Set())
         setAdded((a) => [...a, saved.chequeNumber])
         setForm(fresh(form))
         setIsSplit(false)
@@ -307,6 +447,7 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
       <div className="absolute inset-0 bg-slate-900/50" onClick={saving ? undefined : onClose} />
 
       <form
+        ref={formRef}
         onSubmit={(e) => { e.preventDefault(); submit(false) }}
         className={`relative z-10 w-full ${split ? 'max-w-[1400px] h-[94vh]' : 'max-w-2xl max-h-[92vh]'} flex flex-col transition-[max-width] duration-200 overflow-hidden rounded-2xl bg-white shadow-2xl shadow-indigo-900/10 ring-1 ring-slate-200`}
       >
@@ -337,9 +478,12 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
                   {d.name}
                 </button>
               ))}
-              {viewUrl && <a href={viewUrl} target="_blank" rel="noopener noreferrer"
-                className="ml-auto shrink-0 px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-indigo-700">Open in new tab ↗</a>}
+              <div className="ml-auto flex shrink-0 items-center gap-2 pl-2">
+                {viewUrl && <a href={viewUrl} target="_blank" rel="noopener noreferrer"
+                  className="px-2 py-1 text-[11px] font-medium text-slate-500 hover:text-indigo-700">Open in new tab ↗</a>}
+              </div>
             </div>
+            <div ref={previewRef} className="relative flex flex-1 min-h-0 flex-col">
             {!viewUrl && (
               <div className="flex flex-1 items-center justify-center text-xs text-slate-500">
                 {viewErr || <span className="h-5 w-5 rounded-full border-2 border-indigo-200 border-t-indigo-500 animate-spin" />}
@@ -348,6 +492,8 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
             {viewUrl && (viewIsPdf
               ? <iframe key={viewUrl} src={`${viewUrl}#view=FitH`} title={viewing.name} className="flex-1 w-full bg-white" />
               : <div className="flex-1 overflow-auto p-4"><img src={viewUrl} alt={viewing.name} className="mx-auto max-w-full rounded-lg shadow" /></div>)}
+            {ai.phase === 'reading' && <ScanOverlay />}
+            </div>
           </div>
         )}
         <div className="flex-1 min-w-0 min-h-0 overflow-y-auto overscroll-contain px-6 py-5 space-y-6 [scrollbar-gutter:stable] [-webkit-overflow-scrolling:touch]">
@@ -360,16 +506,29 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
             </div>
           )}
 
+          <AiBanner ai={ai} onDismiss={() => setAi({ phase: 'idle' })} />
+
           {/* The cheque file — on both add and edit */}
           {(
             <section className="space-y-2">
-              <SectionTitle>Cheque file</SectionTitle>
+              <div className="flex items-center justify-between gap-3">
+                <SectionTitle>Cheque file</SectionTitle>
+                <div className="relative">
+                  <AiButton btnRef={aiBtnRef} onClick={fillWithAI} busy={aiBusy} disabled={saving || (!!viewing && !viewUrl)} />
+                  {aiHint && (
+                    <AttachFirstPopup
+                      onPick={() => { setAiHint(false); fileRef.current?.click() }}
+                      onClose={() => setAiHint(false)}
+                    />
+                  )}
+                </div>
+              </div>
               <div
                 onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
                 onDragLeave={() => setDragging(false)}
                 onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files) }}
                 onClick={() => fileRef.current?.click()}
-                className={`flex cursor-pointer items-center gap-3 rounded-xl border-2 border-dashed px-4 py-3 transition-colors ${dragging ? 'border-indigo-400 bg-indigo-50/60' : 'border-slate-200 hover:border-indigo-300 hover:bg-slate-50'}`}
+                className={`flex cursor-pointer items-center gap-3 rounded-xl border-2 border-dashed px-4 py-3 transition-colors ${dragging ? 'border-indigo-400 bg-indigo-50/60' : aiHint ? 'border-violet-400 bg-violet-50/70 animate-pulse' : 'border-slate-200 hover:border-indigo-300 hover:bg-slate-50'}`}
               >
                 <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
                   <svg className="w-[18px] h-[18px]" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="m18.375 12.739-7.693 7.693a4.5 4.5 0 0 1-6.364-6.364l10.94-10.94A3 3 0 1 1 19.5 7.372L8.552 18.32m.009-.01-.01.01m5.699-9.941-7.81 7.81a1.5 1.5 0 0 0 2.112 2.13"/></svg>
@@ -416,12 +575,12 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
           <section className="space-y-3">
             <SectionTitle>The cheque</SectionTitle>
             <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr] gap-3">
-              <Field label="Cheque #" required error={errors.chequeNumber}>
+              <Field ai={aiFilled.has('chequeNumber')} glow={aiGlow.has('chequeNumber')} aiKey="chequeNumber" label="Cheque #" required error={errors.chequeNumber}>
                 <input ref={numRef} value={form.chequeNumber || ''} onChange={(e) => set('chequeNumber', e.target.value)}
                   placeholder="e.g. 004512873" maxLength={64} autoComplete="off"
                   className={`${box} font-mono tracking-wide ${errors.chequeNumber ? errRing : ''}`} />
               </Field>
-              <Field label="Amount" required error={errors.amount}>
+              <Field ai={aiFilled.has('amount')} glow={aiGlow.has('amount')} aiKey="amount" label="Amount" required error={errors.amount}>
                 <div className="relative">
                   <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-base font-semibold text-slate-400">$</span>
                   <input type="number" step="0.01" inputMode="decimal" value={form.amount} onChange={(e) => set('amount', e.target.value)}
@@ -430,7 +589,7 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
                 </div>
               </Field>
             </div>
-            <Field label="Insurance">
+            <Field ai={aiFilled.has('insuranceName')} glow={aiGlow.has('insuranceName')} aiKey="insuranceName" label="Insurance">
               <InsuranceInput value={form.insuranceName || ''} onChange={(v) => set('insuranceName', v)} options={insurers}
                 placeholder="Pick or type the insurer" className={box} />
             </Field>
@@ -443,7 +602,7 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
               <Field label="Deposit date" required error={errors.postingDate} hint="When it went into the bank">
                 <DateInput value={form.postingDate} onChange={(v) => set('postingDate', v)} className={dateCls} />
               </Field>
-              <Field label="Cheque date" hint="Printed on the cheque">
+              <Field ai={aiFilled.has('chequeDate')} glow={aiGlow.has('chequeDate')} aiKey="chequeDate" label="Cheque date" hint="Printed on the cheque">
                 <DateInput value={form.chequeDate || ''} onChange={(v) => set('chequeDate', v)} placeholder="optional" className={dateCls} />
               </Field>
               <Field label="Bank account" hint="Where it was deposited">
@@ -456,12 +615,12 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
           {/* Offices */}
           <section className="space-y-3">
             <SectionTitle>Offices</SectionTitle>
-            <Field label="Received by">
+            <Field ai={aiFilled.has('fromLocation')} glow={aiGlow.has('fromLocation')} aiKey="fromLocation" label="Received by">
               <Chips value={form.fromLocation} onChange={(v) => set('fromLocation', v)} />
             </Field>
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <Label>Belongs to</Label>
+                <span className="flex items-center gap-1.5"><Label>Belongs to</Label>{aiFilled.has('location') && <AiBadge />}</span>
                 <button type="button" onClick={() => { setIsSplit((s) => !s); setErrors((e) => ({ ...e, splits: '' })) }}
                   className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 hover:text-slate-800">
                   <span className={`relative h-4 w-7 rounded-full transition-colors ${isSplit ? 'bg-indigo-500' : 'bg-slate-300'}`}>
@@ -471,7 +630,9 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
                 </button>
               </div>
               {!isSplit ? (
-                <Chips value={form.location} onChange={(v) => set('location', v)} />
+                <div data-ai="location" className={aiGlow.has('location') ? 'ai-glow' : ''}>
+                  <Chips value={form.location} onChange={(v) => set('location', v)} />
+                </div>
               ) : (
                 <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3 space-y-2">
                   {splitRows.map((r, i) => (
@@ -559,6 +720,11 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
         <div className="flex flex-wrap items-center gap-2 px-6 py-4 border-t border-slate-100 bg-slate-50/60">
           {failure
             ? <p className="mr-auto text-xs font-medium text-red-600">{failure}</p>
+            : aiFilled.size > 0
+            ? <p className="ai-pop mr-auto flex items-center gap-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-xs font-medium text-amber-900">
+                <svg className="w-4 h-4 shrink-0 text-amber-500" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126ZM12 15.75h.007v.008H12v-.008Z"/></svg>
+                Please re-check the {aiFilled.size === 1 ? 'field' : `${aiFilled.size} fields`} marked <span className="inline-flex items-center gap-0.5 rounded bg-violet-100 px-1 text-[9px] font-bold text-violet-700">✦ AI</span> against the cheque before saving.
+              </p>
             : <p className="mr-auto text-[11px] text-slate-400 hidden sm:block">Enter to save · Esc to close</p>}
           <button type="button" onClick={onClose} disabled={saving}
             className="px-4 py-2 text-sm text-slate-600 hover:text-slate-900 rounded-xl hover:bg-slate-100 transition-colors">
@@ -593,11 +759,11 @@ function Label({ children, required }) {
   )
 }
 
-function Field({ label, required, error, hint, children }) {
+function Field({ label, required, error, hint, children, aiKey, ai, glow }) {
   return (
     <div>
-      <div className="mb-1.5"><Label required={required}>{label}</Label></div>
-      {children}
+      <div className="mb-1.5 flex items-center gap-1.5"><Label required={required}>{label}</Label>{ai && <AiBadge />}</div>
+      <div data-ai={aiKey} className={glow ? 'ai-glow' : undefined}>{children}</div>
       {/* Hints sit under the box, so labels stay on one line and the row lines up. */}
       {error
         ? <p className="mt-1 text-[11px] font-medium text-red-600">{error}</p>
@@ -635,6 +801,127 @@ function Segmented({ value, onChange, options, allowClear }) {
           </button>
         )
       })}
+    </div>
+  )
+}
+
+// ── Fill with AI pieces ──────────────────────────────────────────────────────
+const Sparkle = ({ className = 'w-3.5 h-3.5' }) => (
+  <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+    <path d="M12 2.5l1.9 5.6 5.6 1.9-5.6 1.9L12 17.5l-1.9-5.6L4.5 10l5.6-1.9L12 2.5z" />
+    <path d="M19 15l.8 2.2 2.2.8-2.2.8L19 21l-.8-2.2-2.2-.8 2.2-.8L19 15z" opacity=".7" />
+  </svg>
+)
+
+function AiButton({ onClick, busy, disabled, btnRef }) {
+  return (
+    <button ref={btnRef} type="button" onClick={onClick} disabled={disabled || busy}
+      title="Read the cheque in this file and fill in the details"
+      className="group relative inline-flex h-8 items-center gap-1.5 overflow-hidden rounded-lg bg-gradient-to-r from-violet-600 via-indigo-600 to-sky-500 px-3.5 text-xs font-semibold text-white shadow-md shadow-violet-400/40 ring-1 ring-white/20 transition-all hover:shadow-lg hover:shadow-violet-400/60 hover:brightness-110 active:scale-[0.97] disabled:cursor-not-allowed disabled:opacity-60">
+      {!busy && <span className="ai-shimmer pointer-events-none absolute inset-y-0 left-0 w-1/3 bg-gradient-to-r from-transparent via-white/40 to-transparent" />}
+      <Sparkle className={`relative w-3.5 h-3.5 ${busy ? 'animate-spin' : 'transition-transform group-hover:rotate-12 group-hover:scale-110'}`} />
+      <span className="relative">{busy ? 'Reading…' : 'Fill with AI'}</span>
+    </button>
+  )
+}
+
+function AiBadge() {
+  return (
+    <span className="group/ai relative inline-flex">
+      <span className="ai-pop inline-flex cursor-help items-center gap-0.5 rounded-md bg-violet-100 px-1.5 py-px text-[9px] font-bold uppercase tracking-wider text-violet-700">
+        <Sparkle className="w-2.5 h-2.5" />AI
+      </span>
+      <span role="tooltip" className="pointer-events-none absolute bottom-full left-1/2 z-30 mb-1.5 w-52 -translate-x-1/2 rounded-lg bg-slate-900 px-2.5 py-1.5 text-[11px] font-medium normal-case tracking-normal leading-snug text-white opacity-0 shadow-lg transition-opacity duration-150 group-hover/ai:opacity-100">
+        Filled in by AI. Please check it against the cheque. Editing it removes this tag.
+        <span className="absolute left-1/2 top-full -translate-x-1/2 border-4 border-transparent border-t-slate-900" />
+      </span>
+    </span>
+  )
+}
+
+// Shown when Fill with AI is clicked before any file is attached.
+function AttachFirstPopup({ onPick, onClose }) {
+  const ref = useRef(null)
+  useEffect(() => {
+    const away = (e) => { if (ref.current && !ref.current.contains(e.target)) onClose() }
+    const t = setTimeout(() => document.addEventListener('mousedown', away), 0)
+    return () => { clearTimeout(t); document.removeEventListener('mousedown', away) }
+  }, [onClose])
+  return (
+    <div ref={ref} role="dialog" aria-label="Attach the cheque first"
+      className="ai-pop absolute right-0 top-full z-40 mt-2 w-72 rounded-xl border border-violet-200 bg-white p-3.5 shadow-xl shadow-violet-500/15">
+      <span className="absolute -top-1.5 right-6 h-3 w-3 rotate-45 border-l border-t border-violet-200 bg-white" />
+      <div className="flex items-start gap-2.5">
+        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-violet-100 text-violet-600">
+          <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="1.8" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="m18.375 12.739-7.693 7.693a4.5 4.5 0 0 1-6.364-6.364l10.94-10.94A3 3 0 1 1 19.5 7.372L8.552 18.32m.009-.01-.01.01m5.699-9.941-7.81 7.81a1.5 1.5 0 0 0 2.112 2.13"/></svg>
+        </div>
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-slate-900">Attach the cheque PDF first</p>
+          <p className="mt-0.5 text-xs text-slate-500">AI reads the attached file to fill in the details.</p>
+          <button type="button" onClick={onPick}
+            className="mt-2.5 inline-flex items-center gap-1.5 rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-violet-500">
+            Choose a file
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// Laid over the document while it's read: a faint grid and a beam sweeping
+// up and down, with a status pill.
+function ScanOverlay() {
+  const ref = useRef(null)
+  useEffect(() => { const el = ref.current; if (el) el.style.setProperty('--ai-h', `${el.clientHeight}px`) }, [])
+  return (
+    <div ref={ref} className="pointer-events-none absolute inset-0 z-10 overflow-hidden" aria-hidden="true">
+      <div className="absolute inset-0 bg-violet-500/[0.06]" />
+      <div className="ai-grid" />
+      <div className="ai-beam" />
+      <div className="absolute left-1/2 top-4 -translate-x-1/2">
+        <div className="flex items-center gap-2 rounded-full bg-white/95 px-4 py-2 shadow-xl shadow-violet-500/20 ring-1 ring-violet-200">
+          <Sparkle className="w-4 h-4 text-violet-600 animate-pulse" />
+          <span className="ai-text-shine text-sm font-semibold">Reading the cheque…</span>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+function AiBanner({ ai, onDismiss }) {
+  if (ai.phase === 'idle' || ai.phase === 'landing') return null
+  if (ai.phase === 'reading') {
+    return (
+      <div className="lg:hidden flex items-center gap-2 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs">
+        <Sparkle className="w-4 h-4 text-violet-600 animate-pulse" />
+        <span className="ai-text-shine font-semibold">Reading the cheque…</span>
+      </div>
+    )
+  }
+  const tone = ai.phase === 'error'
+    ? (ai.limit ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-red-200 bg-red-50 text-red-800')
+    : 'border-violet-200 bg-gradient-to-r from-violet-50 to-indigo-50 text-violet-900'
+  return (
+    <div className={`ai-pop flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-xs ${tone}`} role="status">
+      <Sparkle className={`mt-px w-4 h-4 shrink-0 ${ai.phase === 'error' ? 'opacity-70' : 'text-violet-600'}`} />
+      <div className="min-w-0 flex-1 space-y-0.5">
+        {ai.phase === 'error' ? (
+          <p className="font-medium">{ai.msg}</p>
+        ) : (
+          <>
+            <p className="font-semibold">
+              {ai.count
+                ? `Filled ${ai.count} ${ai.count === 1 ? 'field' : 'fields'} from the cheque. Check them against the document before saving.`
+                : 'Nothing new to fill: everything the AI found is already filled in.'}
+            </p>
+            {ai.kept?.length > 0 && <p className="text-violet-800/80">Kept what you'd entered for {ai.kept.join(', ')}.</p>}
+            {ai.missing?.length > 0 && <p className="text-violet-800/80">Couldn't read: {ai.missing.join(', ')}.</p>}
+          </>
+        )}
+      </div>
+      <button type="button" onClick={onDismiss} aria-label="Dismiss" className="shrink-0 rounded p-0.5 opacity-60 hover:opacity-100">
+        <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M6 18 18 6M6 6l12 12"/></svg>
+      </button>
     </div>
   )
 }

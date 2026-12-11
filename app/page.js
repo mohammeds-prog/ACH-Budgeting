@@ -1,6 +1,6 @@
 'use client'
 
-import { canSeeZeroPayments, canSeeCheques } from '@/lib/permissions'
+import { canSeeZeroPayments, canSeeCheques, canSeeCredentials } from '@/lib/permissions'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import TuskLogo from '@/components/TuskLogo'
@@ -137,7 +137,11 @@ export default function HomePage() {
     return true
   })
 
-  const allCards = (profile?.role === 'admin' || profile?.role === 'management') ? [...sections, CREDENTIALS_SECTION, ADMIN_SECTION, ACTIVITY_SECTION] : sections
+  const allCards = [
+    ...sections,
+    ...(canSeeCredentials(profile) ? [CREDENTIALS_SECTION] : []),
+    ...(alwaysOn ? [ADMIN_SECTION, ACTIVITY_SECTION] : []),
+  ]
 
   return (
     <div className="min-h-screen futuristic-bg relative overflow-hidden flex flex-col">

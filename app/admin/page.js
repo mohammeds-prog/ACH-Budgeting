@@ -6,7 +6,7 @@ import AppHeader from '@/components/AppHeader'
 import { supabase } from '@/lib/supabase'
 import { useProfile } from '@/lib/profileContext'
 import { logActivity } from '@/lib/activityLog'
-import { ROLES, getRoleInfo, canSeeZeroPayments, canSeeCheques } from '@/lib/permissions'
+import { ROLES, getRoleInfo, canSeeZeroPayments, canSeeCheques, canSeeCredentials } from '@/lib/permissions'
 import { fetchAllRows } from '@/lib/fetchAll'
 
 function RoleSelect({ value, onChange, disabled = false, filterAdmin = false }) {
@@ -113,21 +113,46 @@ const ROLE_CAPS = {
   ],
 }
 
-function Toggle({ checked, onChange, color = 'violet', disabled = false }) {
-  // 'bg-indigo-6000' used to be here — not a real Tailwind class (indigo stops
-  // at 950), so it compiled to nothing and the violet toggle's ON state had no
-  // track colour at all, leaving it invisible against the page background.
-  // Explicit map, not a ternary chain: an unknown colour must be obvious rather
-  // than silently rendering as violet.
-  const ON_COLORS = { indigo: 'bg-indigo-500', violet: 'bg-violet-500', teal: 'bg-teal-500', sky: 'bg-sky-500' }
-  const on = ON_COLORS[color] || ON_COLORS.violet
+// Every module a person can be given, in the order they appear on the home
+// page. `on` reads the effective access (some switches fall back to another
+// while their column is missing; see lib/permissions.js).
+const MODULES = [
+  { key: 'can_view_ach',           label: 'ACH',           on: (p) => !!p.can_view_ach },
+  { key: 'can_view_zero_payments', label: 'Zero Payments', on: (p) => canSeeZeroPayments({ ...p, role: 'user' }) },
+  { key: 'can_view_cheques',       label: 'Cheques',       on: (p) => !!p.can_view_cheques },
+  { key: 'can_view_budgeting',     label: 'Supply Budget', on: (p) => !!p.can_view_budgeting },
+  { key: 'can_view_hygiene',       label: 'Hygiene',       on: (p) => !!p.can_view_hygiene },
+  { key: 'can_view_credentials',   label: 'Credentials',   on: (p) => !!p.can_view_credentials },
+]
+
+// Module access as one even grid of switches. Admin and management already
+// have everything through their role, so they get one line instead of a
+// column of locked switches.
+function ModuleAccess({ value, onChange, role, disabled = false }) {
+  if (role === 'admin' || role === 'management') {
+    return (
+      <span className="inline-flex items-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 text-[12px] font-medium text-violet-700">
+        <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5"/></svg>
+        All modules {'·'} included with {getRoleInfo(role).label}
+      </span>
+    )
+  }
   return (
-    <button
-      onClick={() => !disabled && onChange(!checked)}
-      className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors duration-200 focus:outline-none ${checked ? on : 'bg-slate-300'} ${disabled ? 'opacity-40 cursor-not-allowed' : ''}`}
-    >
-      <span className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform duration-200 ${checked ? 'translate-x-4' : 'translate-x-1'}`} />
-    </button>
+    <div className="grid w-[292px] grid-cols-2 gap-1.5">
+      {MODULES.map((m) => {
+        const on = m.on(value)
+        return (
+          <button key={m.key} type="button" role="switch" aria-checked={on} disabled={disabled}
+            onClick={() => onChange(m.key, !on)}
+            className={`flex h-8 items-center gap-2 rounded-lg border px-2.5 text-left text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${on ? 'border-violet-200 bg-violet-50 text-violet-800 hover:border-violet-300' : 'border-slate-200 bg-white text-slate-400 hover:border-slate-300 hover:text-slate-600'}`}>
+            <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-colors ${on ? 'bg-violet-600 text-white' : 'border border-slate-300'}`}>
+              {on && <svg className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="3.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5"/></svg>}
+            </span>
+            {m.label}
+          </button>
+        )
+      })}
+    </div>
   )
 }
 
@@ -214,7 +239,7 @@ function SetPasswordModal({ user, onClose }) {
 }
 
 function AddUserModal({ onClose, onCreated, isManagement = false }) {
-  const [form, setForm] = useState({ email: '', full_name: '', password: '', role: 'viewer', can_view_ach: true, can_view_zero_payments: true, can_view_cheques: false, can_view_budgeting: true, can_view_hygiene: false })
+  const [form, setForm] = useState({ email: '', full_name: '', password: '', role: 'viewer', can_view_ach: true, can_view_zero_payments: true, can_view_cheques: false, can_view_budgeting: true, can_view_hygiene: false, can_view_credentials: false })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
   const [showPw, setShowPw] = useState(false)
@@ -233,7 +258,7 @@ function AddUserModal({ onClose, onCreated, isManagement = false }) {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
         body: JSON.stringify({
           email: form.email, full_name: form.full_name, password: form.password, role: form.role,
-          can_view_ach: form.can_view_ach, can_view_zero_payments: form.can_view_zero_payments, can_view_cheques: form.can_view_cheques, can_view_budgeting: form.can_view_budgeting, can_view_hygiene: form.can_view_hygiene,
+          can_view_ach: form.can_view_ach, can_view_zero_payments: form.can_view_zero_payments, can_view_cheques: form.can_view_cheques, can_view_budgeting: form.can_view_budgeting, can_view_hygiene: form.can_view_hygiene, can_view_credentials: form.can_view_credentials,
         }),
       })
       const json = await res.json()
@@ -318,60 +343,12 @@ function AddUserModal({ onClose, onCreated, isManagement = false }) {
               roles show the switch on and locked, since role alone already
               grants full access (see isAllowed in providers.jsx). */}
           {(() => {
-            const roleGrantsAll = form.role === 'admin' || form.role === 'management'
             return (
               <div>
                 <label className={labelCls}>Module access</label>
-                <div className="flex flex-wrap gap-x-5 gap-y-2 bg-slate-50 border border-slate-100 rounded-xl p-3">
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <Toggle
-                      checked={roleGrantsAll || form.can_view_ach}
-                      onChange={(v) => set('can_view_ach', v)}
-                      color="indigo"
-                      disabled={roleGrantsAll}
-                    />
-                    <span className={`text-xs ${roleGrantsAll || form.can_view_ach ? 'text-indigo-700' : 'text-slate-500'}`}>ACH</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <Toggle
-                      checked={roleGrantsAll || form.can_view_zero_payments}
-                      onChange={(v) => set('can_view_zero_payments', v)}
-                      color="sky"
-                      disabled={roleGrantsAll}
-                    />
-                    <span className={`text-xs ${roleGrantsAll || form.can_view_zero_payments ? 'text-sky-700' : 'text-slate-500'}`}>Zero Payments</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <Toggle
-                      checked={roleGrantsAll || form.can_view_cheques}
-                      onChange={(v) => set('can_view_cheques', v)}
-                      color="sky"
-                      disabled={roleGrantsAll}
-                    />
-                    <span className={`text-xs ${roleGrantsAll || form.can_view_cheques ? 'text-sky-700' : 'text-slate-500'}`}>Cheques</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <Toggle
-                      checked={roleGrantsAll || form.can_view_budgeting}
-                      onChange={(v) => set('can_view_budgeting', v)}
-                      color="violet"
-                      disabled={roleGrantsAll}
-                    />
-                    <span className={`text-xs ${roleGrantsAll || form.can_view_budgeting ? 'text-violet-700' : 'text-slate-500'}`}>Supply Budget</span>
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer">
-                    <Toggle
-                      checked={roleGrantsAll || form.can_view_hygiene}
-                      onChange={(v) => set('can_view_hygiene', v)}
-                      color="teal"
-                      disabled={roleGrantsAll}
-                    />
-                    <span className={`text-xs ${roleGrantsAll || form.can_view_hygiene ? 'text-teal-700' : 'text-slate-500'}`}>Hygiene</span>
-                  </label>
+                <div className="bg-slate-50 border border-slate-100 rounded-xl p-3">
+                  <ModuleAccess value={form} onChange={set} role={form.role} />
                 </div>
-                {roleGrantsAll && (
-                  <p className="text-[11px] text-slate-400 mt-1.5">{getRoleInfo(form.role).label} always has access to every module.</p>
-                )}
               </div>
             )
           })()}
@@ -445,6 +422,7 @@ export default function AdminPage() {
     if ('can_view_zero_payments' in updates) logActivity({ action: 'update', module: 'Admin', description: `${updates.can_view_zero_payments ? 'Enabled' : 'Disabled'} Zero Payments access for ${name}`, metadata: { userId: id, can_view_zero_payments: updates.can_view_zero_payments } })
     if ('can_view_cheques' in updates) logActivity({ action: 'update', module: 'Admin', description: `${updates.can_view_cheques ? 'Enabled' : 'Disabled'} Cheques access for ${name}`, metadata: { userId: id, can_view_cheques: updates.can_view_cheques } })
     if ('can_view_budgeting' in updates) logActivity({ action: 'update', module: 'Admin', description: `${updates.can_view_budgeting ? 'Enabled' : 'Disabled'} Budget access for ${name}`, metadata: { userId: id, can_view_budgeting: updates.can_view_budgeting } })
+    if ('can_view_credentials' in updates) logActivity({ action: 'update', module: 'Admin', description: `${updates.can_view_credentials ? 'Enabled' : 'Disabled'} Credentials access for ${name}`, metadata: { userId: id, can_view_credentials: updates.can_view_credentials } })
     if ('can_view_hygiene' in updates) logActivity({ action: 'update', module: 'Admin', description: `${updates.can_view_hygiene ? 'Enabled' : 'Disabled'} Hygiene access for ${name}`, metadata: { userId: id, can_view_hygiene: updates.can_view_hygiene } })
   }
 
@@ -551,53 +529,9 @@ export default function AdminPage() {
                             </div>
                           </td>
                           <td className="px-5 py-4">
-                            <div className="flex flex-col gap-2">
-                              <label className="flex items-center gap-2 cursor-pointer">
-                                <Toggle
-                                  checked={p.role === 'admin' || p.role === 'management' || !!p.can_view_ach}
-                                  onChange={(v) => updateProfile(p.id, { can_view_ach: v })}
-                                  color="indigo"
-                                  disabled={(!isAdmin && !isManagement) || p.role === 'admin' || p.role === 'management'}
-                                />
-                                <span className={`text-xs ${p.role === 'admin' || p.role === 'management' || p.can_view_ach ? 'text-indigo-700' : 'text-slate-500'}`}>ACH</span>
-                              </label>
-                              <label className="flex items-center gap-2 cursor-pointer">
-                                <Toggle
-                                  checked={canSeeZeroPayments(p)}
-                                  onChange={(v) => updateProfile(p.id, { can_view_zero_payments: v })}
-                                  color="sky"
-                                  disabled={(!isAdmin && !isManagement) || p.role === 'admin' || p.role === 'management'}
-                                />
-                                <span className={`text-xs ${canSeeZeroPayments(p) ? 'text-sky-700' : 'text-slate-500'}`}>Zero Payments</span>
-                              </label>
-                              <label className="flex items-center gap-2 cursor-pointer">
-                                <Toggle
-                                  checked={canSeeCheques(p)}
-                                  onChange={(v) => updateProfile(p.id, { can_view_cheques: v })}
-                                  color="sky"
-                                  disabled={(!isAdmin && !isManagement) || p.role === 'admin' || p.role === 'management'}
-                                />
-                                <span className={`text-xs ${canSeeCheques(p) ? 'text-sky-700' : 'text-slate-500'}`}>Cheques</span>
-                              </label>
-                              <label className="flex items-center gap-2 cursor-pointer">
-                                <Toggle
-                                  checked={p.role === 'admin' || p.role === 'management' || !!p.can_view_budgeting}
-                                  onChange={(v) => updateProfile(p.id, { can_view_budgeting: v })}
-                                  color="violet"
-                                  disabled={(!isAdmin && !isManagement) || p.role === 'admin' || p.role === 'management'}
-                                />
-                                <span className={`text-xs ${p.role === 'admin' || p.role === 'management' || p.can_view_budgeting ? 'text-violet-700' : 'text-slate-500'}`}>Supply Budget</span>
-                              </label>
-                              <label className="flex items-center gap-2 cursor-pointer">
-                                <Toggle
-                                  checked={p.role === 'admin' || p.role === 'management' || !!p.can_view_hygiene}
-                                  onChange={(v) => updateProfile(p.id, { can_view_hygiene: v })}
-                                  color="teal"
-                                  disabled={(!isAdmin && !isManagement) || p.role === 'admin' || p.role === 'management'}
-                                />
-                                <span className={`text-xs ${p.role === 'admin' || p.role === 'management' || p.can_view_hygiene ? 'text-teal-700' : 'text-slate-500'}`}>Hygiene</span>
-                              </label>
-                            </div>
+                            <ModuleAccess value={p} role={p.role || 'viewer'}
+                              onChange={(key, v) => updateProfile(p.id, { [key]: v })}
+                              disabled={!isAdmin && !isManagement} />
                           </td>
                           <td className="px-5 py-4">
                             <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">

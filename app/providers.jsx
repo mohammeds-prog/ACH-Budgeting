@@ -4,7 +4,7 @@ import { useState, useEffect } from 'react'
 import { useRouter, usePathname } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import { ProfileContext } from '@/lib/profileContext'
-import { can, canSeeZeroPayments, canSeeCheques } from '@/lib/permissions'
+import { can, canSeeZeroPayments, canSeeCheques, canSeeCredentials } from '@/lib/permissions'
 import SessionGuard from '@/components/SessionGuard'
 import { expiredWhileAway, clearSessionMarks, setSignoutReason } from '@/lib/session'
 
@@ -74,6 +74,7 @@ function isAllowed(profile, pathname) {
   if (pathname === '/cheques'        && !canSeeCheques(profile))      return false
   if (pathname === '/expenditure'    && !profile?.can_view_budgeting) return false
   if (pathname === '/hygiene'        && !profile?.can_view_hygiene)   return false
+  if (pathname === '/credentials'    && !canSeeCredentials(profile))  return false
   // Provider pay-level numbers: owners and management only.
   if (pathname === '/production') return false
   if (pathname === '/retention') return false

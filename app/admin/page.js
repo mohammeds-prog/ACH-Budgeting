@@ -50,7 +50,8 @@ function RoleSelect({ value, onChange, disabled = false, filterAdmin = false }) 
           ${disabled ? 'opacity-40 cursor-not-allowed' : 'cursor-pointer hover:border-slate-300'}
           bg-white border-slate-200 text-slate-700`}
       >
-        <span className={current.color}>{current.label}</span>
+        <span className={`h-2 w-2 rounded-full ${(ROLE_STYLE[value] || ROLE_STYLE.viewer).dot}`} />
+        <span>{current.label}</span>
         {!disabled && (
           <svg className={`w-3 h-3 text-slate-500 transition-transform ${open ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" d="m19 9-7 7-7-7"/>
@@ -65,10 +66,10 @@ function RoleSelect({ value, onChange, disabled = false, filterAdmin = false }) 
               key={r.value}
               type="button"
               onClick={() => { onChange(r.value); setOpen(false) }}
-              className={`w-full text-left px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors
-                ${value === r.value ? 'bg-indigo-600' : 'hover:bg-slate-50'}
-                ${r.color}`}
+              className={`w-full flex items-center gap-2 text-left px-3 py-2 text-xs font-semibold whitespace-nowrap transition-colors text-slate-700
+                ${value === r.value ? 'bg-violet-50' : 'hover:bg-slate-50'}`}
             >
+              <span className={`h-2 w-2 rounded-full ${(ROLE_STYLE[r.value] || ROLE_STYLE.viewer).dot}`} />
               {r.label}
             </button>
           ))}
@@ -113,42 +114,60 @@ const ROLE_CAPS = {
   ],
 }
 
-// Every module a person can be given, in the order they appear on the home
-// page. `on` reads the effective access (some switches fall back to another
-// while their column is missing; see lib/permissions.js).
+// How each role looks, and what it can do in one line (the full list is in
+// ROLE_CAPS, shown on hover).
+const ROLE_STYLE = {
+  admin:      { dot: 'bg-rose-500',   avatar: 'from-rose-500 to-red-600',      summary: 'Everything, including this page' },
+  management: { dot: 'bg-amber-500',  avatar: 'from-amber-400 to-orange-500',  summary: 'Admin panel and edits · no ACH deletes' },
+  user:       { dot: 'bg-violet-500', avatar: 'from-violet-500 to-purple-600', summary: 'Edits notes, status and belongs-to' },
+  viewer:     { dot: 'bg-slate-400',  avatar: 'from-slate-400 to-slate-500',   summary: 'Read-only in the modules below' },
+}
+
+function initialsOf(p) {
+  const words = String(p.full_name || p.email || '?').replace(/@.*/, '').split(/[\s._-]+/).filter(Boolean)
+  return ((words[0]?.[0] || '?') + (words[1]?.[0] || '')).toUpperCase()
+}
+
+// Every module a person can be given, in home-page order, with the same icon
+// and colour as its home card. `on` reads the effective switch (Zero Payments
+// falls back to ACH while its column is missing; see lib/permissions.js).
 const MODULES = [
-  { key: 'can_view_ach',           label: 'ACH',           on: (p) => !!p.can_view_ach },
-  { key: 'can_view_zero_payments', label: 'Zero Payments', on: (p) => canSeeZeroPayments({ ...p, role: 'user' }) },
-  { key: 'can_view_cheques',       label: 'Cheques',       on: (p) => !!p.can_view_cheques },
-  { key: 'can_view_budgeting',     label: 'Supply Budget', on: (p) => !!p.can_view_budgeting },
-  { key: 'can_view_hygiene',       label: 'Hygiene',       on: (p) => !!p.can_view_hygiene },
-  { key: 'can_view_credentials',   label: 'Credentials',   on: (p) => !!p.can_view_credentials },
+  { key: 'can_view_ach',           label: 'ACH',         accent: 'from-indigo-500 to-violet-500', on: (p) => !!p.can_view_ach,
+    icon: <><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M2 10h20"/></> },
+  { key: 'can_view_zero_payments', label: 'Zero Pmts',   accent: 'from-sky-500 to-indigo-600',    on: (p) => canSeeZeroPayments({ ...p, role: 'user' }),
+    icon: <><circle cx="12" cy="12" r="9"/><path d="M8 12h8"/></> },
+  { key: 'can_view_cheques',       label: 'Cheques',     accent: 'from-sky-500 to-cyan-500',      on: (p) => !!p.can_view_cheques,
+    icon: <><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 14h5M15 10h3M6 10h4"/></> },
+  { key: 'can_view_budgeting',     label: 'Budget',      accent: 'from-violet-500 to-purple-500', on: (p) => !!p.can_view_budgeting,
+    icon: <path d="M12 2v20M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/> },
+  { key: 'can_view_hygiene',       label: 'Hygiene',     accent: 'from-teal-500 to-emerald-500',  on: (p) => !!p.can_view_hygiene,
+    icon: <><path d="M3 17l5-6 4 4 3-4 6 6"/><path d="M3 21h18"/><circle cx="7" cy="5" r="2"/></> },
+  { key: 'can_view_credentials',   label: 'Credentials', accent: 'from-amber-500 to-orange-500',  on: (p) => !!p.can_view_credentials,
+    icon: <><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="11" r="2.5"/><path d="M5.5 17c.6-1.8 2-2.8 3.5-2.8s2.9 1 3.5 2.8"/><path d="M15 9h3M15 13h3"/></> },
 ]
 
-// Module access as one even grid of switches. Admin and management already
-// have everything through their role, so they get one line instead of a
-// column of locked switches.
-function ModuleAccess({ value, onChange, role, disabled = false }) {
-  if (role === 'admin' || role === 'management') {
-    return (
-      <span className="inline-flex items-center gap-2 rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 text-[12px] font-medium text-violet-700">
-        <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5"/></svg>
-        All modules {'·'} included with {getRoleInfo(role).label}
-      </span>
-    )
-  }
+// Module access as a row of app tiles: lit in the module's colour when on,
+// a dashed outline when off. Admin and management have every module through
+// their role, so their tiles are lit, muted and can't be switched.
+function ModuleTiles({ value, role, onChange, disabled = false }) {
+  const all = role === 'admin' || role === 'management'
+  const roleLabel = getRoleInfo(role).label
   return (
-    <div className="grid w-[292px] grid-cols-2 gap-1.5">
+    <div className="flex gap-1">
       {MODULES.map((m) => {
-        const on = m.on(value)
+        const on = all || m.on(value)
+        const locked = all || disabled
         return (
-          <button key={m.key} type="button" role="switch" aria-checked={on} disabled={disabled}
-            onClick={() => onChange(m.key, !on)}
-            className={`flex h-8 items-center gap-2 rounded-lg border px-2.5 text-left text-[12px] font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${on ? 'border-violet-200 bg-violet-50 text-violet-800 hover:border-violet-300' : 'border-slate-200 bg-white text-slate-400 hover:border-slate-300 hover:text-slate-600'}`}>
-            <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded-full transition-colors ${on ? 'bg-violet-600 text-white' : 'border border-slate-300'}`}>
-              {on && <svg className="h-2.5 w-2.5" fill="none" stroke="currentColor" strokeWidth="3.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5"/></svg>}
+          <button key={m.key} type="button" role="switch" aria-checked={on} aria-label={`${m.label} access`}
+            disabled={locked} onClick={() => onChange(m.key, !on)}
+            title={all ? `${m.label} · included with ${roleLabel}` : `${m.label}: ${on ? 'on' : 'off'}${disabled ? '' : ' · click to turn ' + (on ? 'off' : 'on')}`}
+            className="group/tile flex w-[60px] flex-col items-center gap-1.5 rounded-xl py-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 disabled:cursor-default">
+            <span className={`flex h-10 w-10 items-center justify-center rounded-[13px] transition-all duration-200 ${on
+              ? `bg-gradient-to-br ${m.accent} text-white shadow-md shadow-slate-900/10 ${all ? 'opacity-55 saturate-50' : 'group-hover/tile:-translate-y-0.5 group-hover/tile:shadow-lg'}`
+              : `border border-dashed border-slate-300 bg-white/70 text-slate-300 ${locked ? '' : 'group-hover/tile:border-slate-400 group-hover/tile:text-slate-500'}`}`}>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">{m.icon}</svg>
             </span>
-            {m.label}
+            <span className={`text-[10.5px] font-medium leading-none whitespace-nowrap ${on && !all ? 'text-slate-700' : 'text-slate-400'}`}>{m.label}</span>
           </button>
         )
       })}
@@ -346,9 +365,12 @@ function AddUserModal({ onClose, onCreated, isManagement = false }) {
             return (
               <div>
                 <label className={labelCls}>Module access</label>
-                <div className="bg-slate-50 border border-slate-100 rounded-xl p-3">
-                  <ModuleAccess value={form} onChange={set} role={form.role} />
+                <div className="bg-slate-50 border border-slate-100 rounded-xl px-2 py-3 flex justify-center">
+                  <ModuleTiles value={form} onChange={set} role={form.role} />
                 </div>
+                {(form.role === 'admin' || form.role === 'management') && (
+                  <p className="text-[11px] text-slate-400 mt-1.5">{getRoleInfo(form.role).label} always has every module.</p>
+                )}
               </div>
             )
           })()}
@@ -378,6 +400,8 @@ export default function AdminPage() {
   const [setPwUser, setSetPwUser] = useState(null)
   const [confirmDeleteId, setConfirmDeleteId] = useState(null)
   const [deleting, setDeleting] = useState(false)
+  const [query, setQuery] = useState('')
+  const [roleFilter, setRoleFilter] = useState('')
 
   async function load() {
     // Paginated: a bare select silently stops at 1000 rows, which would hide
@@ -396,6 +420,14 @@ export default function AdminPage() {
   // A switch moves at once and saves in the background; if the save fails it
   // flips back and says why (it used to wait on the server, and fail silently).
   const [saveError, setSaveError] = useState(null)
+  // A short "Saved" popup after each change goes through.
+  const [toast, setToast] = useState(null)   // { text, id }
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), 2800)
+    return () => clearTimeout(t)
+  }, [toast])
+  const FULL_NAMES = { can_view_ach: 'ACH', can_view_zero_payments: 'Zero Payments', can_view_cheques: 'Cheques', can_view_budgeting: 'Supply Budget', can_view_hygiene: 'Hygiene', can_view_credentials: 'Credentials' }
   async function updateProfile(id, updates) {
     const target = profiles.find((p) => p.id === id)
     const name = target?.full_name || target?.email || id
@@ -417,6 +449,11 @@ export default function AdminPage() {
       if (res.status === 401) { await supabase.auth.signOut(); router.replace('/login'); return }
       if (!res.ok) { undo(json.error || `error ${res.status}`); return }
     } catch (err) { undo(err.message || 'network error'); return }
+    const first = String(name).split(' ')[0]
+    const [k, v] = Object.entries(updates)[0] || []
+    setToast({ id: Date.now(), text: k === 'role'
+      ? `${first} is now ${getRoleInfo(v).label}`
+      : `${FULL_NAMES[k] || 'Access'} turned ${v ? 'on' : 'off'} for ${first}` })
     if ('role' in updates) logActivity({ action: 'update', module: 'Admin', description: `Changed ${name}'s role to ${updates.role}`, metadata: { userId: id, role: updates.role } })
     if ('can_view_ach' in updates) logActivity({ action: 'update', module: 'Admin', description: `${updates.can_view_ach ? 'Enabled' : 'Disabled'} ACH access for ${name}`, metadata: { userId: id, can_view_ach: updates.can_view_ach } })
     if ('can_view_zero_payments' in updates) logActivity({ action: 'update', module: 'Admin', description: `${updates.can_view_zero_payments ? 'Enabled' : 'Disabled'} Zero Payments access for ${name}`, metadata: { userId: id, can_view_zero_payments: updates.can_view_zero_payments } })
@@ -455,116 +492,156 @@ export default function AdminPage() {
 
         {/* Hero */}
         <div className="border-b border-slate-200 bg-white">
-          <div className="max-w-screen-lg mx-auto px-6 py-8 flex items-end justify-between gap-4 flex-wrap">
+          <div className="max-w-[1320px] mx-auto px-6 py-8 flex items-end justify-between gap-4 flex-wrap">
             <div>
               <p className="text-slate-500 text-xs font-semibold uppercase tracking-widest mb-1">Admin</p>
               <h1 className="text-3xl font-bold text-slate-900 tracking-tight">User Management</h1>
-              <p className="text-slate-500 text-sm mt-1.5">Manage accounts and module access for your team</p>
+              <p className="text-slate-500 text-sm mt-1.5">Who can sign in, what role they have, and which modules they see</p>
             </div>
+            <div className="flex items-center gap-3">
+            <label className="relative">
+              <span className="sr-only">Search people</span>
+              <svg className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" d="m21 21-4.3-4.3M10.5 18a7.5 7.5 0 1 1 0-15 7.5 7.5 0 0 1 0 15Z"/></svg>
+              <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by name or email"
+                className="h-10 w-72 rounded-xl border border-slate-200 bg-slate-50 pl-10 pr-3 text-sm text-slate-700 placeholder:text-slate-400 transition focus:border-violet-300 focus:bg-white focus:outline-none focus:ring-4 focus:ring-violet-100" />
+            </label>
             <button onClick={() => setAddModal(true)} className="inline-flex items-center gap-2 px-4 py-2 text-sm font-semibold text-white bg-violet-600 hover:bg-violet-500 rounded-xl transition-all shadow-lg shadow-violet-900/30 active:scale-[0.98]">
               <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M12 4.5v15m7.5-7.5h-15"/></svg>
               Add User
             </button>
+            </div>
           </div>
         </div>
 
-        <div className="max-w-screen-lg mx-auto px-6 py-6">
-          <div className={`${darkCard} overflow-hidden`}>
-            {loading ? (
-              <div className="flex items-center justify-center py-16 gap-3">
-                <div className="w-6 h-6 border-2 border-violet-500/30 border-t-violet-400 rounded-full animate-spin" />
-                <span className="text-sm text-slate-400">Loading…</span>
-              </div>
-            ) : profiles.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-16 text-center">
-                <p className="text-sm text-slate-400">No users yet</p>
-                <p className="text-xs text-slate-600 mt-1">Click "Add User" to create the first account</p>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
+        <div className="max-w-[1320px] mx-auto px-6 py-6">
+          {loading ? (
+            <div className={`${darkCard} flex items-center justify-center py-16 gap-3`}>
+              <div className="w-6 h-6 border-2 border-violet-500/30 border-t-violet-400 rounded-full animate-spin" />
+              <span className="text-sm text-slate-400">Loading…</span>
+            </div>
+          ) : profiles.length === 0 ? (
+            <div className={`${darkCard} flex flex-col items-center justify-center py-16 text-center`}>
+              <p className="text-sm text-slate-500">No users yet</p>
+              <p className="text-xs text-slate-400 mt-1">Click Add User to create the first account</p>
+            </div>
+          ) : (() => {
+            const q = query.trim().toLowerCase()
+            const counts = Object.fromEntries(ROLES.map((r) => [r.value, profiles.filter((p) => (p.role || 'viewer') === r.value).length]))
+            const shown = profiles.filter((p) => (!roleFilter || (p.role || 'viewer') === roleFilter)
+              && (!q || `${p.full_name || ''} ${p.email || ''}`.toLowerCase().includes(q)))
+            return (
+              <>
+                {/* Filter by role, and search */}
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-1 rounded-xl bg-white/80 p-1 ring-1 ring-slate-200/80">
+                    {[{ value: '', label: 'Everyone', count: profiles.length }, ...ROLES.map((r) => ({ ...r, count: counts[r.value] }))].map((r) => (
+                      <button key={r.value || 'all'} onClick={() => setRoleFilter(r.value)} aria-pressed={roleFilter === r.value}
+                        className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${roleFilter === r.value ? 'bg-slate-900 text-white shadow-sm' : 'text-slate-600 hover:bg-slate-100'}`}>
+                        {r.value && <span className={`h-1.5 w-1.5 rounded-full ${ROLE_STYLE[r.value].dot}`} />}
+                        {r.label}
+                        <span className={`tabular-nums ${roleFilter === r.value ? 'text-white/60' : 'text-slate-400'}`}>{r.count}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
                 {saveError && (
-                  <div className="mx-4 mt-3 flex items-start justify-between gap-3 rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-[12.5px] text-red-700">
+                  <div className="mb-3 flex items-start justify-between gap-3 rounded-xl bg-red-50 border border-red-200 px-3.5 py-2.5 text-[12.5px] text-red-700">
                     <span>{saveError}</span>
                     <button onClick={() => setSaveError(null)} className="text-red-400 hover:text-red-700">{'✕'}</button>
                   </div>
                 )}
-                <table className="w-full min-w-[640px] border-collapse text-sm">
-                  <thead>
-                    <tr className="border-b border-slate-100">
-                      {['User', 'Role', 'Permissions', 'Module Access', ''].map((h) => (
-                        <th key={h} className="px-5 py-3 text-left text-[11px] font-semibold uppercase tracking-widest text-slate-500 bg-slate-50">{h}</th>
-                      ))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {profiles.map((p) => {
-                      const isSelf = p.id === profile?.id
-                      return (
-                        <tr key={p.id} className="group border-b border-slate-100 last:border-0 hover:bg-violet-50/50 transition-colors">
-                          <td className="px-5 py-4">
-                            <div className="flex items-center gap-3">
-                              <div className="w-8 h-8 rounded-full bg-gradient-to-br from-violet-400 to-purple-500 flex items-center justify-center text-xs font-bold text-white shrink-0">
-                                {(p.full_name || p.email).charAt(0).toUpperCase()}
-                              </div>
-                              <div>
-                                <p className="font-semibold text-slate-800 text-sm">{p.full_name || <span className="text-slate-500 italic">No name</span>}</p>
-                                <p className="text-xs text-slate-500">{p.email}</p>
-                              </div>
-                              {isSelf && <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-600 text-white font-semibold tracking-wide">You</span>}
-                            </div>
-                          </td>
-                          <td className="px-5 py-4">
-                            <RoleSelect
-                              value={p.role || 'viewer'}
-                              onChange={(role) => updateProfile(p.id, { role })}
-                              disabled={isSelf || (isManagement && p.role === 'admin')}
-                              filterAdmin={isManagement}
-                            />
-                          </td>
-                          <td className="px-5 py-4">
-                            <div className="flex flex-wrap gap-1 max-w-[260px]">
-                              {ROLE_CAPS[p.role || 'viewer'].map(({ label, color }) => (
-                                <span key={label} className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-medium border ${color}`}>{label}</span>
-                              ))}
-                            </div>
-                          </td>
-                          <td className="px-5 py-4">
-                            <ModuleAccess value={p} role={p.role || 'viewer'}
-                              onChange={(key, v) => updateProfile(p.id, { [key]: v })}
-                              disabled={!isAdmin && !isManagement} />
-                          </td>
-                          <td className="px-5 py-4">
-                            <div className="flex gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                              {!(isManagement && p.role === 'admin') && (
-                                <button
-                                  onClick={() => setSetPwUser(p)}
-                                  className="px-2.5 py-1 text-xs text-slate-500 hover:text-slate-700 bg-white hover:bg-slate-50 border border-slate-200 rounded-lg transition-all whitespace-nowrap"
-                                >
-                                  Set Password
-                                </button>
-                              )}
-                              {!isSelf && !(isManagement && p.role === 'admin') && (
-                                <button
-                                  onClick={() => setConfirmDeleteId(p.id)}
-                                  className="p-1.5 rounded-lg hover:bg-red-500/20 text-slate-600 hover:text-red-400 transition-colors"
-                                >
-                                  <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"/></svg>
-                                </button>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      )
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
+
+                {/* Column labels */}
+                <div className="hidden lg:grid lg:grid-cols-[minmax(240px,1.15fr)_minmax(210px,1fr)_auto_148px] gap-x-8 px-5 pb-2 text-[11px] font-semibold uppercase tracking-widest text-slate-400">
+                  <span>Person</span><span>Role</span><span>Modules</span><span />
+                </div>
+
+                <div className="space-y-2">
+                  {shown.map((p) => {
+                    const isSelf = p.id === profile?.id
+                    const role = p.role || 'viewer'
+                    const look = ROLE_STYLE[role] || ROLE_STYLE.viewer
+                    const protectedAdmin = isManagement && role === 'admin'
+                    return (
+                      <div key={p.id}
+                        className="group grid items-center gap-x-8 gap-y-4 rounded-2xl border border-white bg-white/85 px-5 py-4 shadow-sm shadow-violet-200/40 transition-colors hover:border-violet-200 lg:grid-cols-[minmax(240px,1.15fr)_minmax(210px,1fr)_auto_148px]">
+                        {/* Person */}
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-br ${look.avatar} text-[13px] font-bold text-white shadow-sm ring-2 ring-white`}>
+                            {initialsOf(p)}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="flex items-center gap-2 truncate text-sm font-semibold text-slate-800">
+                              <span className="truncate">{p.full_name || <span className="italic text-slate-400">No name</span>}</span>
+                              {isSelf && <span className="shrink-0 rounded-full bg-violet-600 px-2 py-0.5 text-[10px] font-semibold text-white">You</span>}
+                            </p>
+                            <p className="truncate text-xs text-slate-500">{p.email}</p>
+                          </div>
+                        </div>
+
+                        {/* Role */}
+                        <div className="min-w-0">
+                          <RoleSelect
+                            value={role}
+                            onChange={(r) => updateProfile(p.id, { role: r })}
+                            disabled={isSelf || protectedAdmin}
+                            filterAdmin={isManagement}
+                          />
+                          <p className="mt-1.5 truncate text-[11.5px] text-slate-500" title={(ROLE_CAPS[role] || []).map((c) => c.label).join('  ·  ')}>
+                            {look.summary}
+                          </p>
+                        </div>
+
+                        {/* Modules */}
+                        <ModuleTiles value={p} role={role}
+                          onChange={(key, v) => updateProfile(p.id, { [key]: v })}
+                          disabled={!isAdmin && !isManagement} />
+
+                        {/* Actions */}
+                        <div className="flex items-center justify-end gap-1 opacity-60 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                          {!protectedAdmin && (
+                            <button onClick={() => setSetPwUser(p)} title="Set a new password"
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:border-slate-300 hover:text-slate-900">
+                              <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M15.75 5.25a3 3 0 0 1 3 3m3 0a6 6 0 0 1-7.03 5.91c-.56-.1-1.16.03-1.56.43L10.5 17.25H8.25v2.25H6v2.25H2.25v-2.82c0-.6.24-1.17.66-1.59l6.42-6.42c.4-.4.52-1 .43-1.56A6 6 0 1 1 21.75 8.25Z"/></svg>
+                              Password
+                            </button>
+                          )}
+                          {!isSelf && !protectedAdmin && (
+                            <button onClick={() => setConfirmDeleteId(p.id)} title="Delete user"
+                              className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-red-50 hover:text-red-500">
+                              <svg className="h-4 w-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="m14.74 9-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"/></svg>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                  {shown.length === 0 && (
+                    <div className="rounded-2xl border border-dashed border-slate-300 bg-white/60 py-10 text-center text-sm text-slate-500">
+                      No one matches. <button onClick={() => { setQuery(''); setRoleFilter('') }} className="font-medium text-violet-600 hover:text-violet-800">Clear filters</button>
+                    </div>
+                  )}
+                </div>
+              </>
+            )
+          })()}
         </div>
       </div>
 
-      {addModal && <AddUserModal onClose={() => setAddModal(false)} onCreated={load} isManagement={isManagement} />}
+      {addModal && <AddUserModal onClose={() => setAddModal(false)} onCreated={() => { load(); setToast({ id: Date.now(), text: 'User created' }) }} isManagement={isManagement} />}
+
+      {toast && (
+        <div key={toast.id} role="status" aria-live="polite"
+          className="fixed bottom-6 left-1/2 z-[60] -translate-x-1/2 animate-[toast-in_.25s_ease-out]">
+          <div className="flex items-center gap-3 rounded-2xl bg-slate-900 py-2.5 pl-3 pr-4 text-sm font-medium text-white shadow-xl shadow-slate-900/25">
+            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500">
+              <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="3" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="m4.5 12.75 6 6 9-13.5"/></svg>
+            </span>
+            {toast.text}
+          </div>
+        </div>
+      )}
       {setPwUser && <SetPasswordModal user={setPwUser} onClose={() => setSetPwUser(null)} />}
 
       {confirmDeleteId && (

@@ -162,7 +162,7 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
   const formRef = useRef(null)
   const previewRef = useRef(null)
   const aiBtnRef = useRef(null)
-  const aiBusy = ai.phase === 'reading' || ai.phase === 'landing'
+  const aiBusy = ai.phase === 'finding' || ai.phase === 'reading' || ai.phase === 'landing'
   const [aiHint, setAiHint] = useState(false)       // "attach the PDF first" popup
   useEffect(() => {
     if (!aiHint) return
@@ -207,7 +207,7 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
   async function fillWithAI() {
     if (aiBusy) return
     if (!viewing) { setAiHint(true); return }
-    setAi({ phase: 'reading' })
+    setAi({ phase: 'finding' })
     try {
       let blob = viewing.file
       if (!blob) {
@@ -220,6 +220,7 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
       const { image, reason } = await findChequeImage(blob, { name: viewing.name, type: viewing.mime })
       if (!image) throw Object.assign(new Error(NO_CHEQUE[reason] || NO_CHEQUE['not-found']), { friendly: true })
       const images = [image]
+      setAi({ phase: 'reading', crop: image })
 
       const { data: { session } } = await supabase.auth.getSession()
       const res = await fetch('/api/cheques/read', {
@@ -494,7 +495,8 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
             {viewUrl && (viewIsPdf
               ? <iframe key={viewUrl} src={`${viewUrl}#view=FitH`} title={viewing.name} className="flex-1 w-full bg-white" />
               : <div className="flex-1 overflow-auto p-4"><img src={viewUrl} alt={viewing.name} className="mx-auto max-w-full rounded-lg shadow" /></div>)}
-            {ai.phase === 'reading' && <ScanOverlay />}
+            {ai.phase === 'finding' && <FindOverlay />}
+            {ai.phase === 'reading' && <ScanOverlay crop={ai.crop} />}
             </div>
           </div>
         )}
@@ -877,33 +879,49 @@ function AttachFirstPopup({ onPick, onClose }) {
   )
 }
 
-// Laid over the document while it's read: a faint grid and a beam sweeping
-// up and down, with a status pill.
-function ScanOverlay() {
-  const ref = useRef(null)
-  useEffect(() => { const el = ref.current; if (el) el.style.setProperty('--ai-h', `${el.clientHeight}px`) }, [])
+// While the cheque is found and cropped in the browser: no scan beam,
+// because nothing is being read by the AI yet.
+function FindOverlay() {
   return (
-    <div ref={ref} className="pointer-events-none absolute inset-0 z-10 overflow-hidden" aria-hidden="true">
-      <div className="absolute inset-0 bg-violet-500/[0.06]" />
-      <div className="ai-grid" />
-      <div className="ai-beam" />
-      <div className="absolute left-1/2 top-4 -translate-x-1/2">
-        <div className="flex items-center gap-2 rounded-full bg-white/95 px-4 py-2 shadow-xl shadow-violet-500/20 ring-1 ring-violet-200">
-          <Sparkle className="w-4 h-4 text-violet-600 animate-pulse" />
-          <span className="ai-text-shine text-sm font-semibold">Reading the cheque…</span>
-        </div>
+    <div className="pointer-events-none absolute inset-0 z-10 flex items-start justify-center bg-white/40 pt-4" aria-hidden="true">
+      <div className="flex items-center gap-2 rounded-full bg-white/95 px-4 py-2 shadow-xl shadow-slate-900/10 ring-1 ring-slate-200">
+        <span className="h-3.5 w-3.5 rounded-full border-2 border-slate-200 border-t-violet-500 animate-spin" />
+        <span className="text-sm font-medium text-slate-700">Finding the cheque…</span>
       </div>
+    </div>
+  )
+}
+
+// While the AI reads: the document is dimmed and only the cropped cheque (the
+// one thing sent) is shown, with the beam sweeping just that strip.
+function ScanOverlay({ crop }) {
+  const ref = useRef(null)
+  useEffect(() => { const el = ref.current; if (el) el.style.setProperty('--ai-h', `${el.clientHeight}px`) }, [crop])
+  return (
+    <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-slate-900/55 p-6" aria-hidden="true">
+      <div className="flex items-center gap-2 rounded-full bg-white/95 px-4 py-2 shadow-xl shadow-violet-500/20 ring-1 ring-violet-200">
+        <Sparkle className="w-4 h-4 text-violet-600 animate-pulse" />
+        <span className="ai-text-shine text-sm font-semibold">Reading the cheque…</span>
+      </div>
+      {crop && (
+        <div ref={ref} className="ai-pop relative w-full max-w-xl overflow-hidden rounded-lg bg-white shadow-2xl ring-2 ring-violet-400/80">
+          <img src={crop} alt="" className="block w-full" />
+          <div className="ai-grid" />
+          <div className="ai-beam" />
+        </div>
+      )}
+      <p className="text-xs font-medium text-white/85">Only the cheque is shared with the AI. The rest of the document isn't.</p>
     </div>
   )
 }
 
 function AiBanner({ ai, onDismiss }) {
   if (ai.phase === 'idle' || ai.phase === 'landing') return null
-  if (ai.phase === 'reading') {
+  if (ai.phase === 'finding' || ai.phase === 'reading') {
     return (
       <div className="lg:hidden flex items-center gap-2 rounded-xl border border-violet-200 bg-violet-50 px-3 py-2 text-xs">
         <Sparkle className="w-4 h-4 text-violet-600 animate-pulse" />
-        <span className="ai-text-shine font-semibold">Reading the cheque…</span>
+        <span className="ai-text-shine font-semibold">{ai.phase === 'finding' ? 'Finding the cheque…' : 'Reading the cheque…'}</span>
       </div>
     )
   }

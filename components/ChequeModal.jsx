@@ -8,7 +8,7 @@ import DateInput from './DateInput'
 import InsuranceInput from './InsuranceInput'
 import Select from './Select'
 import { supabase } from '@/lib/supabase'
-import { chequePageImages } from '@/lib/chequePages'
+import { findChequeImage } from '@/lib/chequePages'
 import { uploadAttachment, getAttachments, getAttachmentSignedUrl, deleteAttachment } from '@/lib/storage'
 
 // Same rules as the row's attachments panel.
@@ -216,8 +216,10 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
         if (!r.ok) throw Object.assign(new Error("Couldn't open this file to read it."), { friendly: true })
         blob = await r.blob()
       }
-      const images = await chequePageImages(blob, { name: viewing.name, type: viewing.mime })
-      if (!images.length) throw Object.assign(new Error('This file looks blank, so there was nothing to read.'), { friendly: true })
+      // Only the cheque, cropped out here, goes to the AI. Never the EOB lines.
+      const { image, reason } = await findChequeImage(blob, { name: viewing.name, type: viewing.mime })
+      if (!image) throw Object.assign(new Error(NO_CHEQUE[reason] || NO_CHEQUE['not-found']), { friendly: true })
+      const images = [image]
 
       const { data: { session } } = await supabase.auth.getSession()
       const res = await fetch('/api/cheques/read', {
@@ -745,6 +747,13 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
       </form>
     </div>
   )
+}
+
+// Why nothing was sent: the cheque couldn't be cropped out on its own, and the
+// whole page (with patient details) is never sent instead.
+const NO_CHEQUE = {
+  scan: "Couldn't find the cheque on this scan (it may be faint, tilted, or an electronic payment). Fill it in by hand.",
+  'not-found': "No paper cheque was found in this file (it may be an electronic payment). Fill it in by hand.",
 }
 
 function SectionTitle({ children }) {

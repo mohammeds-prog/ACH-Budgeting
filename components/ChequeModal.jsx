@@ -517,15 +517,18 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
             <section className="space-y-2">
               <div className="flex items-center justify-between gap-3">
                 <SectionTitle>Cheque file</SectionTitle>
-                <div className="relative">
-                  <AiButton btnRef={aiBtnRef} onClick={fillWithAI} busy={aiBusy} disabled={saving || (!!viewing && !viewUrl)} />
-                  {aiHint && (
-                    <AttachFirstPopup
-                      onPick={() => { setAiHint(false); fileRef.current?.click() }}
-                      onClose={() => setAiHint(false)}
-                    />
-                  )}
-                </div>
+                {/* With no file yet, the button asks for one; once attached it moves under the file. */}
+                {docs.length === 0 && (
+                  <div className="relative">
+                    <AiButton btnRef={aiBtnRef} onClick={fillWithAI} busy={aiBusy} disabled={saving} />
+                    {aiHint && (
+                      <AttachFirstPopup
+                        onPick={() => { setAiHint(false); fileRef.current?.click() }}
+                        onClose={() => setAiHint(false)}
+                      />
+                    )}
+                  </div>
+                )}
               </div>
               <div
                 onDragOver={(e) => { e.preventDefault(); setDragging(true) }}
@@ -571,6 +574,18 @@ export default function ChequeModal({ entry, onSave, onClose, insurers = [], ban
                     </li>
                   ))}
                 </ul>
+              )}
+              {docs.length > 0 && (
+                <div className="ai-pop flex items-center gap-3 rounded-xl border border-violet-200 bg-gradient-to-r from-violet-50 via-indigo-50 to-sky-50 px-3.5 py-2.5">
+                  <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-violet-600 shadow-sm ring-1 ring-violet-100">
+                    <Sparkle className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-violet-900">Fill in the details from {docs.length > 1 ? 'the file showing' : 'this file'}</p>
+                    <p className="text-[11px] text-violet-700/80">Cheque #, amount, date, insurer and office. Only the cheque is shared with the AI.</p>
+                  </div>
+                  <AiButton btnRef={aiBtnRef} onClick={fillWithAI} busy={aiBusy} disabled={saving || !viewUrl} />
+                </div>
               )}
             </section>
           )}
